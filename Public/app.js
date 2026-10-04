@@ -285,4 +285,61 @@ async function viewPlanModal(kind, id) {
           ${d.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--mist)">No meals added.</td></tr>'}
           </table>
         </div>`).join('') || '<p style="color:var(--mist);margin-top:12px">This plan has no days set up yet.</p>'}
-      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="close
+      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  const act = t.dataset.act;
+  try {
+    if (act === 'showLogin') loginModal();
+    else if (act === 'doLogin') await doLogin();
+    else if (act === 'closeModal') { if (e.target === t) document.getElementById('modalRoot').innerHTML = ''; }
+    else if (act === 'scrollPlans') document.getElementById('plans').scrollIntoView({ behavior: 'smooth' });
+    else if (act === 'scrollBmi') document.getElementById('bmi').scrollIntoView({ behavior: 'smooth' });
+    else if (act === 'request') requestFormModal(t.dataset.plan, t.dataset.option);
+    else if (act === 'submitRequest') await submitRequest(t.dataset.plan, t.dataset.option);
+    else if (act === 'calcBmi') {
+      const h = Number(document.getElementById('bmiH').value), w = Number(document.getElementById('bmiW').value);
+      if (!h || !w) return toast('Enter height and weight.');
+      const r = await api('/api/bmi', { method: 'POST', body: { height_cm: h, weight_kg: w } });
+      const pct = Math.min(100, Math.max(0, ((r.bmi - 15) / (35 - 15)) * 100));
+      document.getElementById('bmiResult').innerHTML = `<b>BMI: ${r.bmi}</b> — ${r.category}<div class="gauge"><div style="width:${pct}%"></div></div>`;
+    }
+    else if (act === 'logout') await logout();
+    else if (act === 'logWeight') {
+      const w = Number(document.getElementById('wLog').value);
+      if (!w) return toast('Enter weight.');
+      const r = await api('/api/me/weight', { method: 'POST', body: { weight_kg: w } });
+      document.getElementById('wResult').innerHTML = `New BMI: <b>${r.bmi}</b> (${r.category})`;
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'activate') {
+      const r = await api(`/api/t/requests/${t.dataset.req}/activate`, { method: 'POST' });
+      toast(r.tempPassword ? `Client activated. Temp password: ${r.tempPassword} (share via WhatsApp)` : 'Client activated.');
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'viewPlan') await viewPlanModal(t.dataset.kind, t.dataset.id);
+  } catch (err) { toast(err.message || 'Something went wrong.'); }
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  try {
+    if (t.dataset.act === 'setStatus' && t.value) {
+      await api(`/api/t/requests/${t.dataset.req}/status`, { method: 'POST', body: { status: t.value } });
+      STATE = await api('/api/state'); render();
+    }
+    if (t.dataset.act === 'assign' && t.value) {
+      await api(`/api/t/clients/${t.dataset.client}/assign`, { method: 'POST', body: { [t.dataset.kind]: t.value } });
+      toast('Assigned.');
+    }
+  } catch (err) { toast(err.message || 'Something went wrong.'); }
+});
+
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();
