@@ -14,9 +14,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.pathname.startsWith('/api/')) return; // never cache API calls
-  // Network-first: always try the live server first so updates show up
-  // immediately. Only fall back to the cached copy if the network fails
-  // (offline), which is what the cache is for in a PWA.
   e.respondWith(
     fetch(e.request).then(resp => {
       const copy = resp.clone();
@@ -25,4 +22,3 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => caches.match(e.request))
   );
 });
-
