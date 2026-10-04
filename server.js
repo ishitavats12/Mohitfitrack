@@ -11,7 +11,13 @@ seedIfEmpty();
 
 const PORT = process.env.PORT || 10000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
-const PUBLIC_DIR = path.join(__dirname, 'public');
+// Accept either "public" or "Public" as the folder name — GitHub's mobile web
+// upload flow sometimes capitalizes it, and Linux filesystems are case-sensitive.
+let PUBLIC_DIR = path.join(__dirname, 'public');
+if (!fs.existsSync(PUBLIC_DIR)) {
+  const capitalized = path.join(__dirname, 'Public');
+  if (fs.existsSync(capitalized)) PUBLIC_DIR = capitalized;
+}
 
 // ---------- helpers ----------
 function hashPassword(pw) {
@@ -312,56 +318,4 @@ function serveStatic(req, res, urlPath) {
       if (!urlPath.startsWith('/api/')) {
         return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, d2) => {
           if (e2) { res.writeHead(404); res.end('Not found'); return; }
-          secHeaders(res);
-          res.writeHead(200, { 'Content-Type': MIME['.html'] });
-          res.end(d2);
-        });
-      }
-      res.writeHead(404); return res.end('Not found');
-    }
-    secHeaders(res);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
-    res.end(data);
-  });
-}
-
-// ---------- server ----------
-const server = http.createServer(async (req, res) => {
-  try {
-    const u = new URL(req.url, 'http://x');
-    const urlPath = u.pathname;
-
-    if (urlPath.startsWith('/api/')) {
-      const m = match(req.method, urlPath);
-      if (!m) return json(res, 404, { error: 'no_route' });
-      if (!csrfOk(req)) return json(res, 403, { error: 'csrf' });
-      const user = currentUser(req);
-      if (m.r.role === 'trainer' && (!user || user.role !== 'trainer')) return json(res, 401, { error: 'unauthorized' });
-      if (m.r.role === 'client' && (!user || user.role !== 'client')) return json(res, 401, { error: 'unauthorized' });
-      if (m.r.role === 'any' && !user) return json(res, 401, { error: 'unauthorized' });
-      return m.r.handler(req, res, { user }, m.params);
-    }
-    serveStatic(req, res, urlPath);
-  } catch (e) {
-    console.error(e);
-    json(res, 500, { error: 'server_error' });
-  }
-});
-
-// bootstrap trainer account
-(function bootstrapTrainer() {
-  const mobile = '9915883984';
-  const existing = q1('SELECT * FROM users WHERE mobile=?', mobile);
-  if (existing) return;
-  const pw = process.env.TRAINER_PASSWORD || crypto.randomBytes(5).toString('hex');
-  run('INSERT INTO users(id,mobile,password_hash,role,name,created_at) VALUES(?,?,?,?,?,?)',
-    nid(), mobile, hashPassword(pw), 'trainer', 'Mohit', now());
-  console.log('====================================================');
-  console.log('Trainer account created');
-  console.log('Mobile:', mobile);
-  if (!process.env.TRAINER_PASSWORD) console.log('Password (auto-generated, save this):', pw);
-  else console.log('Password: set via TRAINER_PASSWORD env var');
-  console.log('====================================================');
-})();
-
-server.listen(PORT, () => console.log(`MOHITFITRACK running on http://localhost:${PORT}`));
+          sec
