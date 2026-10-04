@@ -1,5 +1,5 @@
 'use strict';
-const { nid, run, q1, kvGet, kvSet } = require('./db');
+const { nid, run, q, q1, kvGet, kvSet } = require('./db');
 
 function seedIfEmpty() {
   const done = kvGet('seeded', false);
@@ -49,17 +49,21 @@ function seedIfEmpty() {
     ]
   };
 
+  const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   for (const [name, days] of Object.entries(workoutTemplates)) {
     const wid = nid();
     run('INSERT INTO workout_plans(id,name,is_template) VALUES(?,?,1)', wid, name);
     days.forEach(([label, exercises], i) => {
       const did = nid();
-      run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', did, wid, i, label);
+      run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', did, wid, i, `${WEEKDAYS[i]} — ${label}`);
       exercises.forEach((ex, j) => {
         run('INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions) VALUES(?,?,?,?,?,?,?,?,?)',
           nid(), did, j, ex, 'Muscle group focus', 4, '10-12', 60, 'Maintain controlled form and full range of motion.');
       });
     });
+    // 7th day: Sunday rest day
+    const restId = nid();
+    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', restId, wid, 6, 'Sunday — Rest Day');
   }
 
   // Diet templates: Vegetarian / Eggetarian / Non-vegetarian, 7 days
@@ -90,4 +94,26 @@ function seedIfEmpty() {
   console.log('[seed] loaded membership plans, workout templates, diet templates');
 }
 
-module.exports = { seedIfEmpty };
+// One-time fix-up for databases seeded before workout days had weekday
+// labels / a 7th (Sunday) day. Safe to run every boot — it no-ops once done.
+function migrateWorkoutDayLabels() {
+  if (kvGet('migrated_weekday_labels', false)) return;
+  const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const plans = q('SELECT * FROM workout_plans WHERE is_template=1');
+  for (const plan of plans) {
+    const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', plan.id);
+    for (const d of days) {
+      if (d.day_index <= 5 && !WEEKDAYS.some(w => d.label.startsWith(w))) {
+        run('UPDATE workout_days SET label=? WHERE id=?', `${WEEKDAYS[d.day_index]} — ${d.label}`, d.id);
+      }
+    }
+    const hasSunday = days.some(d => d.day_index === 6);
+    if (!hasSunday) {
+      run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', nid(), plan.id, 6, 'Sunday — Rest Day');
+    }
+  }
+  kvSet('migrated_weekday_labels', true);
+  console.log('[seed] migrated workout day labels to weekday + focus');
+}
+
+module.exports = { seedIfEmpty, migrateWorkoutDayLabels };
