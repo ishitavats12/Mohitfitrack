@@ -83,7 +83,7 @@ function requestFormModal(planId, optionId) {
   const plan = PUB.plans.find(p => p.id === planId);
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
-    <div class="card" style="max-width:480px;width:92%;max-height:85vh;overflow:auto" onclick="event.stopPropagation()">
+    <div class="card" style="max-width:480px;width:92%;max-height:85vh;overflow:auto">
       <h3>Subscribe — ${plan ? plan.name : ''}</h3>
       <label>Full name</label><input id="rf_name">
       <label>Mobile number (with country code)</label><input id="rf_mobile" placeholder="9198XXXXXXXX">
@@ -134,7 +134,7 @@ function loginModal() {
   document.getElementById('modalRoot') || (document.body.insertAdjacentHTML('beforeend', '<div id="modalRoot"></div>'));
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
-    <div class="card" style="max-width:360px;width:92%" onclick="event.stopPropagation()">
+    <div class="card" style="max-width:360px;width:92%">
       <h3>Login</h3>
       <label>Mobile number</label><input id="lg_mobile">
       <label>Password</label><input id="lg_pw" type="password">
@@ -253,7 +253,7 @@ document.addEventListener('click', async (e) => {
   try {
     if (act === 'showLogin') loginModal();
     else if (act === 'doLogin') await doLogin();
-    else if (act === 'closeModal') document.getElementById('modalRoot').innerHTML = '';
+    else if (act === 'closeModal') { if (e.target === t) document.getElementById('modalRoot').innerHTML = ''; }
     else if (act === 'scrollPlans') document.getElementById('plans').scrollIntoView({ behavior: 'smooth' });
     else if (act === 'scrollBmi') document.getElementById('bmi').scrollIntoView({ behavior: 'smooth' });
     else if (act === 'request') requestFormModal(t.dataset.plan, t.dataset.option);
@@ -298,4 +298,3 @@ document.addEventListener('change', async (e) => {
 boot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();
-
