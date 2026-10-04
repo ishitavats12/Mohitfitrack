@@ -301,6 +301,22 @@ route('POST', '/api/t/settings', 'trainer', async (req, res) => {
   json(res, 200, { ok: true });
 });
 
+route('GET', '/api/t/plans/workout/:id', 'trainer', (req, res, ctx, params) => {
+  const plan = q1('SELECT * FROM workout_plans WHERE id=?', params.id);
+  if (!plan) return json(res, 404, { error: 'not_found' });
+  const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', plan.id);
+  const full = days.map(d => ({ ...d, items: q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id) }));
+  json(res, 200, { plan, days: full });
+});
+
+route('GET', '/api/t/plans/diet/:id', 'trainer', (req, res, ctx, params) => {
+  const plan = q1('SELECT * FROM diet_plans WHERE id=?', params.id);
+  if (!plan) return json(res, 404, { error: 'not_found' });
+  const days = q('SELECT * FROM diet_days WHERE plan_id=? ORDER BY day_index', plan.id);
+  const full = days.map(d => ({ ...d, meals: q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id) }));
+  json(res, 200, { plan, days: full });
+});
+
 // ---------- static file serving ----------
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -371,4 +387,3 @@ const server = http.createServer(async (req, res) => {
 })();
 
 server.listen(PORT, () => console.log(`MOHITFITRACK running on http://localhost:${PORT}`));
- 
