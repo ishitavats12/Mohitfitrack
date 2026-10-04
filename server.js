@@ -4,10 +4,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
-const { seedIfEmpty } = require('./seed');
+const { seedIfEmpty, migrateWorkoutDayLabels } = require('./seed');
 const { sendWhatsApp, waLink } = require('./notify');
 
 seedIfEmpty();
+migrateWorkoutDayLabels();
 
 const PORT = process.env.PORT || 10000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
@@ -157,11 +158,11 @@ route('POST', '/api/requests', null, async (req, res) => {
   if (!b.name || !b.mobile || !b.plan_id || !b.plan_option_id) return json(res, 400, { error: 'missing_fields' });
   const id = nid();
   run(`INSERT INTO subscription_requests
-    (id,name,mobile,email,age,gender,height_cm,weight_kg,goal,diet_type,medical_notes,plan_id,plan_option_id,status,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)`,
+    (id,name,mobile,email,age,gender,height_cm,weight_kg,goal,diet_type,medical_notes,allergies,plan_id,plan_option_id,status,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)`,
     id, b.name, b.mobile, b.email || null, b.age || null, b.gender || null,
     b.height_cm || null, b.weight_kg || null, b.goal || null, b.diet_type || null,
-    b.medical_notes || null, b.plan_id, b.plan_option_id, now());
+    b.medical_notes || null, b.allergies || null, b.plan_id, b.plan_option_id, now());
 
   const plan = q1('SELECT * FROM membership_plans WHERE id=?', b.plan_id);
   const opt = q1('SELECT * FROM plan_options WHERE id=?', b.plan_option_id);
@@ -271,12 +272,12 @@ route('POST', '/api/t/requests/:id/activate', 'trainer', async (req, res, ctx, p
   const end = addDays(start, opt.duration_days);
   if (!client) {
     const cid = nid();
-    run(`INSERT INTO clients(id,user_id,height_cm,goal,diet_type,membership_status,plan_id,plan_option_id,start_date,end_date,created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-      cid, user.id, reqRow.height_cm, reqRow.goal, reqRow.diet_type, 'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, now());
+    run(`INSERT INTO clients(id,user_id,height_cm,goal,diet_type,membership_status,plan_id,plan_option_id,start_date,end_date,notes,allergies,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      cid, user.id, reqRow.height_cm, reqRow.goal, reqRow.diet_type, 'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, reqRow.medical_notes, reqRow.allergies, now());
   } else {
-    run('UPDATE clients SET membership_status=?, plan_id=?, plan_option_id=?, start_date=?, end_date=? WHERE id=?',
-      'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, client.id);
+    run('UPDATE clients SET membership_status=?, plan_id=?, plan_option_id=?, start_date=?, end_date=?, notes=?, allergies=? WHERE id=?',
+      'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, reqRow.medical_notes, reqRow.allergies, client.id);
   }
   run('UPDATE subscription_requests SET status=?, client_id=? WHERE id=?', 'ACTIVE', clientRow(user.id).id, params.id);
   json(res, 200, { ok: true, mobile: user.mobile, tempPassword });
