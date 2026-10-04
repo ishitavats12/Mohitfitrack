@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS clients(
   height_cm REAL, goal TEXT, diet_type TEXT,
   membership_status TEXT NOT NULL DEFAULT 'INACTIVE',
   plan_id TEXT, plan_option_id TEXT, start_date TEXT, end_date TEXT,
-  workout_plan_id TEXT, diet_plan_id TEXT, notes TEXT, created_at INTEGER NOT NULL
+  workout_plan_id TEXT, diet_plan_id TEXT, notes TEXT, allergies TEXT, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS membership_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, sort INTEGER DEFAULT 0
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS plan_options(
 CREATE TABLE IF NOT EXISTS subscription_requests(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, mobile TEXT NOT NULL, email TEXT,
   age INTEGER, gender TEXT, height_cm REAL, weight_kg REAL, goal TEXT, diet_type TEXT,
-  medical_notes TEXT, plan_id TEXT, plan_option_id TEXT,
+  medical_notes TEXT, allergies TEXT, plan_id TEXT, plan_option_id TEXT,
   status TEXT NOT NULL DEFAULT 'PENDING', client_id TEXT, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workout_plans(
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS workout_days(
 CREATE TABLE IF NOT EXISTS workout_items(
   id TEXT PRIMARY KEY, day_id TEXT NOT NULL, sort INTEGER DEFAULT 0,
   exercise_name TEXT NOT NULL, target TEXT, sets INTEGER, reps TEXT,
-  rest_seconds INTEGER, instructions TEXT
+  rest_seconds INTEGER, instructions TEXT, image_url TEXT
 );
 CREATE TABLE IF NOT EXISTS diet_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
@@ -67,6 +67,18 @@ CREATE TABLE IF NOT EXISTS settings(
   k TEXT PRIMARY KEY, v TEXT NOT NULL
 );
 `);
+
+// Migrations: add columns introduced after the initial deploy, without
+// touching existing rows or requiring the database to be wiped.
+function ensureColumn(table, column, type) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+ensureColumn('subscription_requests', 'allergies', 'TEXT');
+ensureColumn('clients', 'allergies', 'TEXT');
+ensureColumn('workout_items', 'image_url', 'TEXT');
 
 function nid() { return crypto.randomBytes(9).toString('base64url'); }
 function now() { return Date.now(); }
