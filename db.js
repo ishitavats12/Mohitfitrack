@@ -1,4 +1,4 @@
-''use strict';
+'use strict';
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const path = require('node:path');
