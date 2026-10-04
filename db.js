@@ -1,4 +1,4 @@
-'use strict';
+''use strict';
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -41,4 +41,45 @@ CREATE TABLE IF NOT EXISTS subscription_requests(
 CREATE TABLE IF NOT EXISTS workout_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
 );
-CRE
+CREATE TABLE IF NOT EXISTS workout_days(
+  id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, day_index INTEGER NOT NULL, label TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workout_items(
+  id TEXT PRIMARY KEY, day_id TEXT NOT NULL, sort INTEGER DEFAULT 0,
+  exercise_name TEXT NOT NULL, target TEXT, sets INTEGER, reps TEXT,
+  rest_seconds INTEGER, instructions TEXT
+);
+CREATE TABLE IF NOT EXISTS diet_plans(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS diet_days(
+  id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, day_index INTEGER NOT NULL, label TEXT NOT NULL, guideline TEXT
+);
+CREATE TABLE IF NOT EXISTS meals(
+  id TEXT PRIMARY KEY, day_id TEXT NOT NULL, sort INTEGER DEFAULT 0,
+  meal_name TEXT NOT NULL, items_text TEXT NOT NULL, note TEXT
+);
+CREATE TABLE IF NOT EXISTS bmi_records(
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, date TEXT NOT NULL,
+  height_cm REAL NOT NULL, weight_kg REAL NOT NULL, bmi REAL NOT NULL, category TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings(
+  k TEXT PRIMARY KEY, v TEXT NOT NULL
+);
+`);
+
+function nid() { return crypto.randomBytes(9).toString('base64url'); }
+function now() { return Date.now(); }
+function q(sql, ...params) { return db.prepare(sql).all(...params); }
+function q1(sql, ...params) { return db.prepare(sql).get(...params); }
+function run(sql, ...params) { return db.prepare(sql).run(...params); }
+
+function kvGet(k, def) {
+  const r = q1('SELECT v FROM settings WHERE k=?', k);
+  return r ? JSON.parse(r.v) : def;
+}
+function kvSet(k, v) {
+  run('INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, JSON.stringify(v));
+}
+
+module.exports = { db, nid, now, q, q1, run, kvGet, kvSet, DATA_DIR };
