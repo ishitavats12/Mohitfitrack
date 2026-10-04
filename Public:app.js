@@ -1,0 +1,300 @@
+(function(){
+'use strict';
+const el = document.getElementById('app');
+let PUB = null, STATE = null, ROLE = null;
+
+async function api(path, opts) {
+  opts = opts || {};
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  if (opts.method && opts.method !== 'GET') headers['X-Requested-With'] = 'mft';
+  const r = await fetch(path, Object.assign({ credentials: 'include' }, opts, { headers, body: opts.body ? JSON.stringify(opts.body) : undefined }));
+  if (r.status === 401) { ROLE = null; STATE = null; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'request_failed'), { status: r.status, body: j });
+  return j;
+}
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+async function boot() {
+  PUB = await api('/api/public');
+  try { STATE = await api('/api/state'); ROLE = STATE.role; } catch { ROLE = null; }
+  render();
+}
+
+function render() {
+  if (!ROLE) return renderPublic();
+  if (ROLE === 'trainer') return renderTrainer();
+  return renderClient();
+}
+
+function renderPublic() {
+  el.innerHTML = `
+  <nav><span class="brand">MOHITFITRACK</span>
+    <span><button class="btn btn-ghost" data-act="showLogin">Client / Trainer Login</button></span>
+  </nav>
+  <div class="hero">
+    <h1>MOHITFITRACK</h1>
+    <p>Your Workout. Your Diet. Your Transformation.</p>
+    <div style="margin-top:20px">
+      <button class="btn btn-primary" data-act="scrollPlans">See Plans</button>
+      <button class="btn btn-outline" data-act="scrollBmi">Check my BMI</button>
+    </div>
+  </div>
+  <div class="section container" id="plans">
+    <h2>Membership Plans</h2>
+    <div class="grid">
+      ${PUB.plans.map(p => `
+        <div class="card">
+          <h3>${p.name}</h3>
+          <p style="color:var(--mist)">${p.description || ''}</p>
+          ${p.options.map(o => `<div class="plan-price">₹${o.price} <span style="font-size:13px;color:var(--mist)">/ ${o.duration_label}</span></div>`).join('')}
+          <button class="btn btn-primary" data-act="request" data-plan="${p.id}" data-option="${p.options[0] ? p.options[0].id : ''}">Subscribe now</button>
+        </div>`).join('')}
+    </div>
+  </div>
+  <div class="section container" id="bmi">
+    <h2>BMI Calculator</h2>
+    <div class="card" style="max-width:420px">
+      <div class="row">
+        <div><label>Height (cm)</label><input id="bmiH" type="number" placeholder="170"></div>
+        <div><label>Weight (kg)</label><input id="bmiW" type="number" placeholder="70"></div>
+      </div>
+      <button class="btn btn-ghost" data-act="calcBmi">Calculate BMI</button>
+      <div id="bmiResult" style="margin-top:12px"></div>
+    </div>
+  </div>
+  <div class="section container" id="testimonials">
+    <h2>What clients say</h2>
+    <div class="grid">
+      ${(PUB.testimonials || []).map(t => `<div class="card">"${t.text}"<br><b>— ${t.name}</b></div>`).join('') || '<p style="color:var(--mist)">No testimonials yet.</p>'}
+    </div>
+  </div>
+  <div id="modalRoot"></div>
+  `;
+}
+
+function requestFormModal(planId, optionId) {
+  const plan = PUB.plans.find(p => p.id === planId);
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:480px;width:92%;max-height:85vh;overflow:auto" onclick="event.stopPropagation()">
+      <h3>Subscribe — ${plan ? plan.name : ''}</h3>
+      <label>Full name</label><input id="rf_name">
+      <label>Mobile number (with country code)</label><input id="rf_mobile" placeholder="9198XXXXXXXX">
+      <label>Email (optional)</label><input id="rf_email">
+      <div class="row">
+        <div><label>Age</label><input id="rf_age" type="number"></div>
+        <div><label>Gender</label><select id="rf_gender"><option>Male</option><option>Female</option><option>Other</option></select></div>
+      </div>
+      <div class="row">
+        <div><label>Height (cm)</label><input id="rf_height" type="number"></div>
+        <div><label>Weight (kg)</label><input id="rf_weight" type="number"></div>
+      </div>
+      <label>Fitness goal</label><input id="rf_goal" placeholder="Fat loss, muscle gain, etc.">
+      <label>Diet type</label><select id="rf_diet"><option>Vegetarian</option><option>Eggetarian</option><option>Non-vegetarian</option></select>
+      <label>Medical notes (optional)</label><textarea id="rf_med" rows="2"></textarea>
+      <button class="btn btn-primary" data-act="submitRequest" data-plan="${planId}" data-option="${optionId}">Send Request</button>
+    </div>
+  </div>`;
+}
+
+async function submitRequest(planId, optionId) {
+  const b = {
+    name: v('rf_name'), mobile: v('rf_mobile'), email: v('rf_email'),
+    age: Number(v('rf_age')) || null, gender: v('rf_gender'),
+    height_cm: Number(v('rf_height')) || null, weight_kg: Number(v('rf_weight')) || null,
+    goal: v('rf_goal'), diet_type: v('rf_diet'), medical_notes: v('rf_med'),
+    plan_id: planId, plan_option_id: optionId
+  };
+  if (!b.name || !b.mobile) return toast('Name and mobile are required.');
+  const r = await api('/api/requests', { method: 'POST', body: b });
+  document.getElementById('modalRoot').innerHTML = `
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
+      <div class="card" style="max-width:420px;width:92%;text-align:center">
+        <h3>Request Received</h3>
+        <p>Thanks ${b.name.split(' ')[0]}! Your request has been recorded.</p>
+        ${r.whatsapp.delivered
+          ? `<p>We've notified your trainer automatically.</p>`
+          : `<p>Tap below to notify your trainer on WhatsApp so we can arrange manual payment.</p>
+             <a class="btn btn-primary" href="${r.whatsapp.link}" target="_blank" rel="noopener">Open WhatsApp</a>`}
+        <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+      </div>
+    </div>`;
+}
+
+function v(id) { return document.getElementById(id).value.trim(); }
+
+function loginModal() {
+  document.getElementById('modalRoot') || (document.body.insertAdjacentHTML('beforeend', '<div id="modalRoot"></div>'));
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:360px;width:92%" onclick="event.stopPropagation()">
+      <h3>Login</h3>
+      <label>Mobile number</label><input id="lg_mobile">
+      <label>Password</label><input id="lg_pw" type="password">
+      <button class="btn btn-primary" data-act="doLogin">Log in</button>
+    </div>
+  </div>`;
+}
+
+async function doLogin() {
+  try {
+    await api('/api/auth/login', { method: 'POST', body: { mobile: v('lg_mobile'), password: v('lg_pw') } });
+    STATE = await api('/api/state'); ROLE = STATE.role;
+    render();
+  } catch { toast('Invalid mobile or password.'); }
+}
+
+async function logout() { await api('/api/auth/logout', { method: 'POST' }); ROLE = null; STATE = null; render(); }
+
+function renderClient() {
+  const c = STATE.client;
+  el.innerHTML = `
+  <nav><span class="brand">MOHITFITRACK</span><button class="btn btn-ghost" data-act="logout">Log out</button></nav>
+  <div class="container">
+    <h2>Welcome, ${STATE.name}</h2>
+    ${!c || c.membership_status !== 'ACTIVE' ? `<div class="card">Your membership isn't active yet. Please contact your trainer to complete payment.</div>` : `
+    <div class="grid">
+      <div class="card"><b>Membership</b><br>${c.start_date} → ${c.end_date}<br><span class="badge badge-active">ACTIVE</span></div>
+      <div class="card">
+        <b>Log today's weight</b>
+        <label>Weight (kg)</label><input id="wLog" type="number">
+        <button class="btn btn-ghost" data-act="logWeight">Save & recalc BMI</button>
+        <div id="wResult"></div>
+      </div>
+    </div>
+    <h3 style="margin-top:24px">Today's Workout</h3>
+    ${renderTodayWorkout(STATE.workout)}
+    <h3 style="margin-top:24px">Today's Diet</h3>
+    ${renderTodayDiet(STATE.diet)}
+    <h3 style="margin-top:24px">BMI History</h3>
+    ${renderBmiHistory(STATE.bmiHistory)}
+    `}
+  </div>`;
+}
+
+function dayIndexToday() { return (new Date().getDay() + 6) % 7; } // Monday=0
+
+function renderTodayWorkout(workout) {
+  if (!workout || !workout.length) return `<p style="color:var(--mist)">No workout plan assigned yet.</p>`;
+  const day = workout[dayIndexToday() % workout.length];
+  return `<div class="card"><b>${day.label}</b>
+    <table><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
+    ${day.items.map(i => `<tr><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds}s</td></tr>`).join('')}
+    </table></div>`;
+}
+function renderTodayDiet(diet) {
+  if (!diet || !diet.length) return `<p style="color:var(--mist)">No diet plan assigned yet.</p>`;
+  const day = diet[dayIndexToday() % diet.length];
+  return `<div class="card"><b>${day.label}</b><p style="color:var(--mist);font-size:13px">${day.guideline || ''}</p>
+    <table><tr><th>Meal</th><th>Items</th></tr>
+    ${day.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td></tr>`).join('')}
+    </table></div>`;
+}
+function renderBmiHistory(hist) {
+  if (!hist || !hist.length) return `<p style="color:var(--mist)">No BMI records yet.</p>`;
+  return `<table><tr><th>Date</th><th>Weight</th><th>BMI</th><th>Category</th></tr>
+    ${hist.map(r => `<tr><td>${r.date}</td><td>${r.weight_kg}kg</td><td>${r.bmi}</td><td>${r.category}</td></tr>`).join('')}
+    </table>`;
+}
+
+function renderTrainer() {
+  el.innerHTML = `
+  <nav><span class="brand">MOHITFITRACK · Trainer</span><button class="btn btn-ghost" data-act="logout">Log out</button></nav>
+  <div class="container">
+    <h2>Subscription Requests</h2>
+    <table><tr><th>Name</th><th>Mobile</th><th>Status</th><th>Action</th></tr>
+    ${STATE.requests.map(r => `<tr>
+      <td>${r.name}</td><td>${r.mobile}</td>
+      <td><span class="badge badge-${r.status === 'ACTIVE' ? 'active' : r.status === 'DECLINED' ? 'declined' : 'pending'}">${r.status}</span></td>
+      <td>
+        ${r.status !== 'ACTIVE' && r.status !== 'DECLINED' ? `
+        <select data-req="${r.id}" data-act="setStatus">
+          <option value="">Set status…</option>
+          <option value="CONTACTED">Contacted</option>
+          <option value="PAYMENT_PENDING">Payment Pending</option>
+          <option value="PAYMENT_RECEIVED">Payment Received</option>
+          <option value="DECLINED">Declined</option>
+        </select>
+        <button class="btn btn-ghost" data-act="activate" data-req="${r.id}">Confirm Payment & Activate</button>` : ''}
+      </td>
+    </tr>`).join('')}
+    </table>
+
+    <h2 style="margin-top:28px">Clients</h2>
+    <table><tr><th>Name</th><th>Mobile</th><th>Status</th><th>Ends</th><th>Assign</th></tr>
+    ${STATE.clients.map(c => `<tr>
+      <td>${c.name}</td><td>${c.mobile}</td><td>${c.membership_status}</td><td>${c.end_date || ''}</td>
+      <td>
+        <select data-client="${c.id}" data-kind="workout_plan_id" data-act="assign">
+          <option value="">Workout…</option>
+          ${STATE.workoutTemplates.map(w => `<option value="${w.id}">${w.name}</option>`).join('')}
+        </select>
+        <select data-client="${c.id}" data-kind="diet_plan_id" data-act="assign">
+          <option value="">Diet…</option>
+          ${STATE.dietTemplates.map(d => `<option value="${d.id}">${d.name}</option>`).join('')}
+        </select>
+      </td>
+    </tr>`).join('')}
+    </table>
+  </div>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  const act = t.dataset.act;
+  try {
+    if (act === 'showLogin') loginModal();
+    else if (act === 'doLogin') await doLogin();
+    else if (act === 'closeModal') document.getElementById('modalRoot').innerHTML = '';
+    else if (act === 'scrollPlans') document.getElementById('plans').scrollIntoView({ behavior: 'smooth' });
+    else if (act === 'scrollBmi') document.getElementById('bmi').scrollIntoView({ behavior: 'smooth' });
+    else if (act === 'request') requestFormModal(t.dataset.plan, t.dataset.option);
+    else if (act === 'submitRequest') await submitRequest(t.dataset.plan, t.dataset.option);
+    else if (act === 'calcBmi') {
+      const h = Number(document.getElementById('bmiH').value), w = Number(document.getElementById('bmiW').value);
+      if (!h || !w) return toast('Enter height and weight.');
+      const r = await api('/api/bmi', { method: 'POST', body: { height_cm: h, weight_kg: w } });
+      const pct = Math.min(100, Math.max(0, ((r.bmi - 15) / (35 - 15)) * 100));
+      document.getElementById('bmiResult').innerHTML = `<b>BMI: ${r.bmi}</b> — ${r.category}<div class="gauge"><div style="width:${pct}%"></div></div>`;
+    }
+    else if (act === 'logout') await logout();
+    else if (act === 'logWeight') {
+      const w = Number(document.getElementById('wLog').value);
+      if (!w) return toast('Enter weight.');
+      const r = await api('/api/me/weight', { method: 'POST', body: { weight_kg: w } });
+      document.getElementById('wResult').innerHTML = `New BMI: <b>${r.bmi}</b> (${r.category})`;
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'activate') {
+      const r = await api(`/api/t/requests/${t.dataset.req}/activate`, { method: 'POST' });
+      toast(r.tempPassword ? `Client activated. Temp password: ${r.tempPassword} (share via WhatsApp)` : 'Client activated.');
+      STATE = await api('/api/state'); render();
+    }
+  } catch (err) { toast(err.message || 'Something went wrong.'); }
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  try {
+    if (t.dataset.act === 'setStatus' && t.value) {
+      await api(`/api/t/requests/${t.dataset.req}/status`, { method: 'POST', body: { status: t.value } });
+      STATE = await api('/api/state'); render();
+    }
+    if (t.dataset.act === 'assign' && t.value) {
+      await api(`/api/t/clients/${t.dataset.client}/assign`, { method: 'POST', body: { [t.dataset.kind]: t.value } });
+      toast('Assigned.');
+    }
+  } catch (err) { toast(err.message || 'Something went wrong.'); }
+});
+
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();

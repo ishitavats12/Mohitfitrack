@@ -1,0 +1,367 @@
+'use strict';
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
+const { seedIfEmpty } = require('./seed');
+const { sendWhatsApp, waLink } = require('./notify');
+
+seedIfEmpty();
+
+const PORT = process.env.PORT || 10000;
+const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+// ---------- helpers ----------
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pw, salt, 64).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+function verifyPassword(pw, stored) {
+  const [, salt, hash] = stored.split('$');
+  const check = crypto.scryptSync(pw, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(check));
+}
+function calcBMI(heightCm, weightKg) {
+  const h = heightCm / 100;
+  return Math.round((weightKg / (h * h)) * 10) / 10;
+}
+function bmiCat(bmi) {
+  if (bmi < 18.5) return 'Underweight';
+  if (bmi < 25) return 'Normal';
+  if (bmi < 30) return 'Overweight';
+  return 'Obese';
+}
+function today() { return new Date().toISOString().slice(0, 10); }
+function addDays(dateStr, days) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const rateBuckets = new Map();
+function limited(key, max, windowMs) {
+  const t = Date.now();
+  const arr = (rateBuckets.get(key) || []).filter(ts => t - ts < windowMs);
+  arr.push(t);
+  rateBuckets.set(key, arr);
+  return arr.length > max;
+}
+
+function parseCookies(req) {
+  const h = req.headers.cookie || '';
+  const out = {};
+  h.split(';').forEach(p => {
+    const i = p.indexOf('=');
+    if (i > -1) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+function setCookie(res, name, value, days) {
+  const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
+  if (COOKIE_SECURE) parts.push('Secure');
+  if (days === 0) parts.push('Max-Age=0');
+  else parts.push(`Max-Age=${days * 86400}`);
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+function secHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'");
+}
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+}
+function readBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > maxBytes) { reject(new Error('too_large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch { resolve({}); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function currentUser(req) {
+  const cookies = parseCookies(req);
+  const sid = cookies.sid;
+  if (!sid) return null;
+  const sess = q1('SELECT * FROM sessions WHERE id=?', sid);
+  if (!sess || sess.expires_at < now()) return null;
+  const user = q1('SELECT * FROM users WHERE id=?', sess.user_id);
+  return user || null;
+}
+function csrfOk(req) {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  return req.headers['x-requested-with'] === 'mft';
+}
+
+// ---------- route table ----------
+const routes = [];
+function route(method, pattern, role, handler) {
+  const keys = [];
+  const rx = new RegExp('^' + pattern.replace(/:[^/]+/g, m => { keys.push(m.slice(1)); return '([^/]+)'; }) + '$');
+  routes.push({ method, rx, keys, role, handler });
+}
+function match(method, urlPath) {
+  for (const r of routes) {
+    if (r.method !== method) continue;
+    const m = r.rx.exec(urlPath);
+    if (m) {
+      const params = {};
+      r.keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1]));
+      return { r, params };
+    }
+  }
+  return null;
+}
+
+// ---------- public state ----------
+function publicState() {
+  const plans = q('SELECT * FROM membership_plans ORDER BY sort').map(p => ({
+    ...p,
+    options: q('SELECT * FROM plan_options WHERE plan_id=? ORDER BY duration_days', p.id)
+  }));
+  return {
+    plans,
+    testimonials: kvGet('testimonials', []),
+    trainerWhatsapp: kvGet('trainer_whatsapp', '919915883984')
+  };
+}
+
+route('GET', '/api/public', null, (req, res) => json(res, 200, publicState()));
+
+route('POST', '/api/requests', null, async (req, res) => {
+  if (limited('req:' + (req.socket.remoteAddress || ''), 10, 60_000)) return json(res, 429, { error: 'rate_limited' });
+  const b = await readBody(req, 20_000);
+  if (!b.name || !b.mobile || !b.plan_id || !b.plan_option_id) return json(res, 400, { error: 'missing_fields' });
+  const id = nid();
+  run(`INSERT INTO subscription_requests
+    (id,name,mobile,email,age,gender,height_cm,weight_kg,goal,diet_type,medical_notes,plan_id,plan_option_id,status,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)`,
+    id, b.name, b.mobile, b.email || null, b.age || null, b.gender || null,
+    b.height_cm || null, b.weight_kg || null, b.goal || null, b.diet_type || null,
+    b.medical_notes || null, b.plan_id, b.plan_option_id, now());
+
+  const plan = q1('SELECT * FROM membership_plans WHERE id=?', b.plan_id);
+  const opt = q1('SELECT * FROM plan_options WHERE id=?', b.plan_option_id);
+  const trainerWa = kvGet('trainer_whatsapp', '919915883984');
+  const text = `New MOHITFITRACK subscription request:\nName: ${b.name}\nMobile: ${b.mobile}\nPlan: ${plan ? plan.name : ''} (${opt ? opt.duration_label : ''})\nGoal: ${b.goal || '-'}\nPlease contact the client to arrange manual payment.`;
+  const result = await sendWhatsApp(trainerWa, text);
+  const link = waLink(trainerWa, text);
+  json(res, 200, { id, status: 'PENDING', whatsapp: { ...result, link } });
+});
+
+// ---------- auth ----------
+route('POST', '/api/auth/login', null, async (req, res) => {
+  if (limited('login:' + (req.socket.remoteAddress || ''), 8, 60_000)) return json(res, 429, { error: 'rate_limited' });
+  const b = await readBody(req, 2_000);
+  const user = q1('SELECT * FROM users WHERE mobile=?', String(b.mobile || '').trim());
+  if (!user || !verifyPassword(String(b.password || ''), user.password_hash)) return json(res, 401, { error: 'invalid_credentials' });
+  const sid = nid();
+  run('INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES(?,?,?,?)', sid, user.id, now(), now() + 30 * 86400_000);
+  setCookie(res, 'sid', sid, 30);
+  json(res, 200, { role: user.role, name: user.name });
+});
+route('POST', '/api/auth/logout', null, (req, res) => {
+  const cookies = parseCookies(req);
+  if (cookies.sid) run('DELETE FROM sessions WHERE id=?', cookies.sid);
+  setCookie(res, 'sid', '', 0);
+  json(res, 200, { ok: true });
+});
+
+function clientRow(userId) { return q1('SELECT * FROM clients WHERE user_id=?', userId); }
+
+function fullState(user) {
+  if (user.role === 'trainer') {
+    const requests = q('SELECT * FROM subscription_requests ORDER BY created_at DESC');
+    const clients = q(`SELECT c.*, u.name, u.mobile FROM clients c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC`);
+    const workoutTemplates = q('SELECT * FROM workout_plans WHERE is_template=1');
+    const dietTemplates = q('SELECT * FROM diet_plans WHERE is_template=1');
+    return { role: 'trainer', name: user.name, requests, clients, workoutTemplates, dietTemplates, settings: { trainerWhatsapp: kvGet('trainer_whatsapp'), trainerUpi: kvGet('trainer_upi') } };
+  }
+  const c = clientRow(user.id);
+  let workout = null, diet = null, bmiHistory = [];
+  if (c) {
+    bmiHistory = q('SELECT * FROM bmi_records WHERE client_id=? ORDER BY date', c.id);
+    if (c.workout_plan_id) {
+      const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', c.workout_plan_id);
+      workout = days.map(d => ({ ...d, items: q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id) }));
+    }
+    if (c.diet_plan_id) {
+      const days = q('SELECT * FROM diet_days WHERE plan_id=? ORDER BY day_index', c.diet_plan_id);
+      diet = days.map(d => ({ ...d, meals: q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id) }));
+    }
+  }
+  return { role: 'client', name: user.name, client: c, workout, diet, bmiHistory };
+}
+
+route('GET', '/api/state', 'any', (req, res, ctx) => json(res, 200, fullState(ctx.user)));
+
+// ---------- client actions ----------
+route('POST', '/api/me/weight', 'client', async (req, res, ctx) => {
+  const b = await readBody(req, 2_000);
+  const c = clientRow(ctx.user.id);
+  if (!c) return json(res, 400, { error: 'no_client_profile' });
+  const height = b.height_cm || c.height_cm;
+  const weight = Number(b.weight_kg);
+  if (!height || !weight) return json(res, 400, { error: 'missing_measurements' });
+  const bmi = calcBMI(height, weight);
+  run('INSERT INTO bmi_records(id,client_id,date,height_cm,weight_kg,bmi,category) VALUES(?,?,?,?,?,?,?)',
+    nid(), c.id, today(), height, weight, bmi, bmiCat(bmi));
+  if (b.height_cm) run('UPDATE clients SET height_cm=? WHERE id=?', height, c.id);
+  json(res, 200, { bmi, category: bmiCat(bmi) });
+});
+
+// ---------- BMI calculator (public, stateless) ----------
+route('POST', '/api/bmi', null, async (req, res) => {
+  const b = await readBody(req, 1_000);
+  const h = Number(b.height_cm), w = Number(b.weight_kg);
+  if (!h || !w) return json(res, 400, { error: 'missing' });
+  const bmi = calcBMI(h, w);
+  json(res, 200, { bmi, category: bmiCat(bmi) });
+});
+
+// ---------- trainer actions ----------
+route('POST', '/api/t/requests/:id/status', 'trainer', async (req, res, ctx, params) => {
+  const b = await readBody(req, 500);
+  const allowed = ['PENDING', 'CONTACTED', 'PAYMENT_PENDING', 'PAYMENT_RECEIVED', 'ACTIVE', 'DECLINED'];
+  if (!allowed.includes(b.status)) return json(res, 400, { error: 'bad_status' });
+  run('UPDATE subscription_requests SET status=? WHERE id=?', b.status, params.id);
+  json(res, 200, { ok: true });
+});
+
+route('POST', '/api/t/requests/:id/activate', 'trainer', async (req, res, ctx, params) => {
+  const reqRow = q1('SELECT * FROM subscription_requests WHERE id=?', params.id);
+  if (!reqRow) return json(res, 404, { error: 'not_found' });
+  const opt = q1('SELECT * FROM plan_options WHERE id=?', reqRow.plan_option_id);
+  if (!opt) return json(res, 400, { error: 'no_plan_option' });
+
+  let user = q1('SELECT * FROM users WHERE mobile=?', reqRow.mobile);
+  let tempPassword = null;
+  if (!user) {
+    tempPassword = crypto.randomBytes(4).toString('hex');
+    const uid = nid();
+    run('INSERT INTO users(id,mobile,password_hash,role,name,email,created_at) VALUES(?,?,?,?,?,?,?)',
+      uid, reqRow.mobile, hashPassword(tempPassword), 'client', reqRow.name, reqRow.email, now());
+    user = q1('SELECT * FROM users WHERE id=?', uid);
+  }
+  let client = clientRow(user.id);
+  const start = today();
+  const end = addDays(start, opt.duration_days);
+  if (!client) {
+    const cid = nid();
+    run(`INSERT INTO clients(id,user_id,height_cm,goal,diet_type,membership_status,plan_id,plan_option_id,start_date,end_date,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      cid, user.id, reqRow.height_cm, reqRow.goal, reqRow.diet_type, 'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, now());
+  } else {
+    run('UPDATE clients SET membership_status=?, plan_id=?, plan_option_id=?, start_date=?, end_date=? WHERE id=?',
+      'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, client.id);
+  }
+  run('UPDATE subscription_requests SET status=?, client_id=? WHERE id=?', 'ACTIVE', clientRow(user.id).id, params.id);
+  json(res, 200, { ok: true, mobile: user.mobile, tempPassword });
+});
+
+route('POST', '/api/t/clients/:id/assign', 'trainer', async (req, res, ctx, params) => {
+  const b = await readBody(req, 500);
+  const sets = [];
+  const vals = [];
+  if (b.workout_plan_id) { sets.push('workout_plan_id=?'); vals.push(b.workout_plan_id); }
+  if (b.diet_plan_id) { sets.push('diet_plan_id=?'); vals.push(b.diet_plan_id); }
+  if (!sets.length) return json(res, 400, { error: 'nothing_to_assign' });
+  vals.push(params.id);
+  run(`UPDATE clients SET ${sets.join(',')} WHERE id=?`, ...vals);
+  json(res, 200, { ok: true });
+});
+
+route('POST', '/api/t/settings', 'trainer', async (req, res) => {
+  const b = await readBody(req, 2_000);
+  if (b.trainerWhatsapp) kvSet('trainer_whatsapp', b.trainerWhatsapp);
+  if (b.trainerUpi) kvSet('trainer_upi', b.trainerUpi);
+  json(res, 200, { ok: true });
+});
+
+// ---------- static file serving ----------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
+};
+function serveStatic(req, res, urlPath) {
+  let rel = urlPath === '/' ? '/index.html' : urlPath;
+  const full = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!full.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end('Forbidden'); }
+  fs.readFile(full, (err, data) => {
+    if (err) {
+      // SPA fallback for unknown non-API paths
+      if (!urlPath.startsWith('/api/')) {
+        return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, d2) => {
+          if (e2) { res.writeHead(404); res.end('Not found'); return; }
+          secHeaders(res);
+          res.writeHead(200, { 'Content-Type': MIME['.html'] });
+          res.end(d2);
+        });
+      }
+      res.writeHead(404); return res.end('Not found');
+    }
+    secHeaders(res);
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}
+
+// ---------- server ----------
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x');
+    const urlPath = u.pathname;
+
+    if (urlPath.startsWith('/api/')) {
+      const m = match(req.method, urlPath);
+      if (!m) return json(res, 404, { error: 'no_route' });
+      if (!csrfOk(req)) return json(res, 403, { error: 'csrf' });
+      const user = currentUser(req);
+      if (m.r.role === 'trainer' && (!user || user.role !== 'trainer')) return json(res, 401, { error: 'unauthorized' });
+      if (m.r.role === 'client' && (!user || user.role !== 'client')) return json(res, 401, { error: 'unauthorized' });
+      if (m.r.role === 'any' && !user) return json(res, 401, { error: 'unauthorized' });
+      return m.r.handler(req, res, { user }, m.params);
+    }
+    serveStatic(req, res, urlPath);
+  } catch (e) {
+    console.error(e);
+    json(res, 500, { error: 'server_error' });
+  }
+});
+
+// bootstrap trainer account
+(function bootstrapTrainer() {
+  const mobile = '9915883984';
+  const existing = q1('SELECT * FROM users WHERE mobile=?', mobile);
+  if (existing) return;
+  const pw = process.env.TRAINER_PASSWORD || crypto.randomBytes(5).toString('hex');
+  run('INSERT INTO users(id,mobile,password_hash,role,name,created_at) VALUES(?,?,?,?,?,?)',
+    nid(), mobile, hashPassword(pw), 'trainer', 'Mohit', now());
+  console.log('====================================================');
+  console.log('Trainer account created');
+  console.log('Mobile:', mobile);
+  if (!process.env.TRAINER_PASSWORD) console.log('Password (auto-generated, save this):', pw);
+  else console.log('Password: set via TRAINER_PASSWORD env var');
+  console.log('====================================================');
+})();
+
+server.listen(PORT, () => console.log(`MOHITFITRACK running on http://localhost:${PORT}`));

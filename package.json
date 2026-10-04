@@ -1,0 +1,13 @@
+{
+  "name": "mohitfitrack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MOHITFITRACK — fitness coaching PWA for trainer Mohit",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
