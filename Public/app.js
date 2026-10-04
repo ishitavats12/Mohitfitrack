@@ -98,7 +98,8 @@ function requestFormModal(planId, optionId) {
       </div>
       <label>Fitness goal</label><input id="rf_goal" placeholder="Fat loss, muscle gain, etc.">
       <label>Diet type</label><select id="rf_diet"><option>Vegetarian</option><option>Eggetarian</option><option>Non-vegetarian</option></select>
-      <label>Medical notes (optional)</label><textarea id="rf_med" rows="2"></textarea>
+      <label>Injuries / medical conditions (optional)</label><textarea id="rf_med" rows="2" placeholder="e.g. knee injury, back pain, asthma"></textarea>
+      <label>Food allergies (optional)</label><textarea id="rf_allergies" rows="2" placeholder="e.g. peanuts, lactose intolerant"></textarea>
       <button class="btn btn-primary" data-act="submitRequest" data-plan="${planId}" data-option="${optionId}">Send Request</button>
     </div>
   </div>`;
@@ -109,7 +110,7 @@ async function submitRequest(planId, optionId) {
     name: v('rf_name'), mobile: v('rf_mobile'), email: v('rf_email'),
     age: Number(v('rf_age')) || null, gender: v('rf_gender'),
     height_cm: Number(v('rf_height')) || null, weight_kg: Number(v('rf_weight')) || null,
-    goal: v('rf_goal'), diet_type: v('rf_diet'), medical_notes: v('rf_med'),
+    goal: v('rf_goal'), diet_type: v('rf_diet'), medical_notes: v('rf_med'), allergies: v('rf_allergies'),
     plan_id: planId, plan_option_id: optionId
   };
   if (!b.name || !b.mobile) return toast('Name and mobile are required.');
@@ -214,6 +215,7 @@ function renderTrainer() {
       <td>${r.name}</td><td>${r.mobile}</td>
       <td><span class="badge badge-${r.status === 'ACTIVE' ? 'active' : r.status === 'DECLINED' ? 'declined' : 'pending'}">${r.status}</span></td>
       <td>
+        <button class="btn btn-ghost" data-act="viewRequest" data-req="${r.id}">Details</button>
         ${r.status !== 'ACTIVE' && r.status !== 'DECLINED' ? `
         <select data-req="${r.id}" data-act="setStatus">
           <option value="">Set status…</option>
@@ -228,9 +230,10 @@ function renderTrainer() {
     </table>
 
     <h2 style="margin-top:28px">Clients</h2>
-    <table><tr><th>Name</th><th>Mobile</th><th>Status</th><th>Ends</th><th>Assign</th></tr>
+    <table><tr><th>Name</th><th>Mobile</th><th>Status</th><th>Ends</th><th>Details</th><th>Assign</th></tr>
     ${STATE.clients.map(c => `<tr>
       <td>${c.name}</td><td>${c.mobile}</td><td>${c.membership_status}</td><td>${c.end_date || ''}</td>
+      <td><button class="btn btn-ghost" data-act="viewClient" data-client="${c.id}">Details</button></td>
       <td>
         <select data-client="${c.id}" data-kind="workout_plan_id" data-act="assign">
           <option value="">Workout…</option>
@@ -263,6 +266,53 @@ function renderTrainer() {
     </div>
   </div>
   <div id="modalRoot"></div>`;
+}
+
+function detailRow(label, value) {
+  return `<p><b>${label}:</b> ${value && String(value).trim() ? value : '<span style="color:var(--mist)">—</span>'}</p>`;
+}
+
+function viewRequestModal(id) {
+  const r = STATE.requests.find(x => x.id === id);
+  if (!r) return;
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:480px;width:94%;max-height:85vh;overflow:auto">
+      <h3>${r.name}</h3>
+      ${detailRow('Mobile', r.mobile)}
+      ${detailRow('Email', r.email)}
+      ${detailRow('Age', r.age)}
+      ${detailRow('Gender', r.gender)}
+      ${detailRow('Height (cm)', r.height_cm)}
+      ${detailRow('Weight (kg)', r.weight_kg)}
+      ${detailRow('Goal', r.goal)}
+      ${detailRow('Diet type', r.diet_type)}
+      ${detailRow('Injuries / medical conditions', r.medical_notes)}
+      ${detailRow('Food allergies', r.allergies)}
+      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
+}
+
+function viewClientModal(id) {
+  const c = STATE.clients.find(x => x.id === id);
+  if (!c) return;
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:480px;width:94%;max-height:85vh;overflow:auto">
+      <h3>${c.name}</h3>
+      ${detailRow('Mobile', c.mobile)}
+      ${detailRow('Membership', c.membership_status)}
+      ${detailRow('Started', c.start_date)}
+      ${detailRow('Ends', c.end_date)}
+      ${detailRow('Height (cm)', c.height_cm)}
+      ${detailRow('Goal', c.goal)}
+      ${detailRow('Diet type', c.diet_type)}
+      ${detailRow('Injuries / medical conditions', c.notes)}
+      ${detailRow('Food allergies', c.allergies)}
+      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
 }
 
 async function viewPlanModal(kind, id) {
@@ -323,6 +373,8 @@ document.addEventListener('click', async (e) => {
       STATE = await api('/api/state'); render();
     }
     else if (act === 'viewPlan') await viewPlanModal(t.dataset.kind, t.dataset.id);
+    else if (act === 'viewRequest') viewRequestModal(t.dataset.req);
+    else if (act === 'viewClient') viewClientModal(t.dataset.client);
   } catch (err) { toast(err.message || 'Something went wrong.'); }
 });
 document.addEventListener('change', async (e) => {
