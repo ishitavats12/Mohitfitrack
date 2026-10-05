@@ -20,10 +20,14 @@ CREATE TABLE IF NOT EXISTS sessions(
 );
 CREATE TABLE IF NOT EXISTS clients(
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, dob TEXT, gender TEXT,
-  height_cm REAL, goal TEXT, diet_type TEXT,
+  height_cm REAL, weight_kg REAL, goal TEXT, diet_type TEXT,
   membership_status TEXT NOT NULL DEFAULT 'INACTIVE',
   plan_id TEXT, plan_option_id TEXT, start_date TEXT, end_date TEXT,
-  workout_plan_id TEXT, diet_plan_id TEXT, notes TEXT, allergies TEXT, created_at INTEGER NOT NULL
+  workout_plan_id TEXT, diet_plan_id TEXT, notes TEXT, allergies TEXT,
+  target_weight_kg REAL, activity_level TEXT, cuisine TEXT, dislikes TEXT,
+  meals_per_day INTEGER, cooking_pref TEXT, budget TEXT,
+  calorie_target INTEGER, protein_target INTEGER, carbs_target INTEGER, fat_target INTEGER,
+  created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS membership_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, sort INTEGER DEFAULT 0
@@ -36,6 +40,8 @@ CREATE TABLE IF NOT EXISTS subscription_requests(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, mobile TEXT NOT NULL, email TEXT,
   age INTEGER, gender TEXT, height_cm REAL, weight_kg REAL, goal TEXT, diet_type TEXT,
   medical_notes TEXT, allergies TEXT, plan_id TEXT, plan_option_id TEXT,
+  target_weight_kg REAL, activity_level TEXT, cuisine TEXT, dislikes TEXT,
+  meals_per_day INTEGER, cooking_pref TEXT, budget TEXT,
   status TEXT NOT NULL DEFAULT 'PENDING', client_id TEXT, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workout_plans(
@@ -53,11 +59,13 @@ CREATE TABLE IF NOT EXISTS diet_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS diet_days(
-  id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, day_index INTEGER NOT NULL, label TEXT NOT NULL, guideline TEXT
+  id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, day_index INTEGER NOT NULL, label TEXT NOT NULL, guideline TEXT,
+  calories_target INTEGER, protein_target INTEGER, carbs_target INTEGER, fat_target INTEGER
 );
 CREATE TABLE IF NOT EXISTS meals(
   id TEXT PRIMARY KEY, day_id TEXT NOT NULL, sort INTEGER DEFAULT 0,
-  meal_name TEXT NOT NULL, items_text TEXT NOT NULL, note TEXT
+  meal_name TEXT NOT NULL, items_text TEXT NOT NULL, note TEXT,
+  calories INTEGER, protein_g INTEGER, carbs_g INTEGER, fat_g INTEGER
 );
 CREATE TABLE IF NOT EXISTS bmi_records(
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL, date TEXT NOT NULL,
@@ -79,6 +87,33 @@ function ensureColumn(table, column, type) {
 ensureColumn('subscription_requests', 'allergies', 'TEXT');
 ensureColumn('clients', 'allergies', 'TEXT');
 ensureColumn('workout_items', 'image_url', 'TEXT');
+ensureColumn('clients', 'weight_kg', 'REAL');
+ensureColumn('clients', 'target_weight_kg', 'REAL');
+ensureColumn('clients', 'activity_level', 'TEXT');
+ensureColumn('clients', 'cuisine', 'TEXT');
+ensureColumn('clients', 'dislikes', 'TEXT');
+ensureColumn('clients', 'meals_per_day', 'INTEGER');
+ensureColumn('clients', 'cooking_pref', 'TEXT');
+ensureColumn('clients', 'budget', 'TEXT');
+ensureColumn('clients', 'calorie_target', 'INTEGER');
+ensureColumn('clients', 'protein_target', 'INTEGER');
+ensureColumn('clients', 'carbs_target', 'INTEGER');
+ensureColumn('clients', 'fat_target', 'INTEGER');
+ensureColumn('subscription_requests', 'target_weight_kg', 'REAL');
+ensureColumn('subscription_requests', 'activity_level', 'TEXT');
+ensureColumn('subscription_requests', 'cuisine', 'TEXT');
+ensureColumn('subscription_requests', 'dislikes', 'TEXT');
+ensureColumn('subscription_requests', 'meals_per_day', 'INTEGER');
+ensureColumn('subscription_requests', 'cooking_pref', 'TEXT');
+ensureColumn('subscription_requests', 'budget', 'TEXT');
+ensureColumn('diet_days', 'calories_target', 'INTEGER');
+ensureColumn('diet_days', 'protein_target', 'INTEGER');
+ensureColumn('diet_days', 'carbs_target', 'INTEGER');
+ensureColumn('diet_days', 'fat_target', 'INTEGER');
+ensureColumn('meals', 'calories', 'INTEGER');
+ensureColumn('meals', 'protein_g', 'INTEGER');
+ensureColumn('meals', 'carbs_g', 'INTEGER');
+ensureColumn('meals', 'fat_g', 'INTEGER');
 
 function nid() { return crypto.randomBytes(9).toString('base64url'); }
 function now() { return Date.now(); }
