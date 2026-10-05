@@ -54,7 +54,7 @@ function renderPublic() {
           <h3>${p.name}</h3>
           <p style="color:var(--mist)">${p.description || ''}</p>
           ${p.options.map(o => `<div class="plan-price">₹${o.price} <span style="font-size:13px;color:var(--mist)">/ ${o.duration_label}</span></div>`).join('')}
-          <button class="btn btn-primary" data-act="request" data-plan="${p.id}" data-option="${p.options[0] ? p.options[0].id : ''}">Subscribe now</button>
+          <button class="btn btn-primary" data-act="request" data-plan="${p.id}" data-option="${p.options[0] ? p.options[0].id : ''}">Build My Plan</button>
         </div>`).join('')}
     </div>
   </div>
@@ -79,47 +79,107 @@ function renderPublic() {
   `;
 }
 
+// ---------- Build My Plan: 3-step assessment ----------
+let RF_STATE = {}, RF_STEP = 1, RF_PLAN = null, RF_OPTION = null;
+
 function requestFormModal(planId, optionId) {
-  const plan = PUB.plans.find(p => p.id === planId);
+  RF_STATE = {}; RF_STEP = 1; RF_PLAN = planId; RF_OPTION = optionId;
+  renderRequestStep();
+}
+
+function captureStep() {
+  document.querySelectorAll('#rfForm [id]').forEach(elm => { RF_STATE[elm.id] = elm.value.trim(); });
+}
+
+function rfWrap(stepLabel, bodyHtml, navHtml) {
+  const plan = PUB.plans.find(p => p.id === RF_PLAN);
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:480px;width:92%;max-height:85vh;overflow:auto">
-      <h3>Subscribe — ${plan ? plan.name : ''}</h3>
-      <label>Full name</label><input id="rf_name">
-      <label>Mobile number (with country code)</label><input id="rf_mobile" placeholder="9198XXXXXXXX">
-      <label>Email (optional)</label><input id="rf_email">
-      <div class="row">
-        <div><label>Age</label><input id="rf_age" type="number"></div>
-        <div><label>Gender</label><select id="rf_gender"><option>Male</option><option>Female</option><option>Other</option></select></div>
-      </div>
-      <div class="row">
-        <div><label>Height (cm)</label><input id="rf_height" type="number"></div>
-        <div><label>Weight (kg)</label><input id="rf_weight" type="number"></div>
-      </div>
-      <label>Fitness goal</label><input id="rf_goal" placeholder="Fat loss, muscle gain, etc.">
-      <label>Diet type</label><select id="rf_diet"><option>Vegetarian</option><option>Eggetarian</option><option>Non-vegetarian</option></select>
-      <label>Injuries / medical conditions (optional)</label><textarea id="rf_med" rows="2" placeholder="e.g. knee injury, back pain, asthma"></textarea>
-      <label>Food allergies (optional)</label><textarea id="rf_allergies" rows="2" placeholder="e.g. peanuts, lactose intolerant"></textarea>
-      <button class="btn btn-primary" data-act="submitRequest" data-plan="${planId}" data-option="${optionId}">Send Request</button>
+      <h3>Build My Plan — ${plan ? plan.name : ''}</h3>
+      <p style="color:var(--mist);font-size:13px;margin-top:-6px">${stepLabel}</p>
+      <form id="rfForm">${bodyHtml}</form>
+      <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">${navHtml}</div>
     </div>
   </div>`;
 }
 
-async function submitRequest(planId, optionId) {
+function rfVal(id, fallback) { return RF_STATE[id] !== undefined ? RF_STATE[id] : (fallback || ''); }
+function rfOpt(value, label, currentId) {
+  return `<option value="${value}" ${rfVal(currentId) === value ? 'selected' : ''}>${label}</option>`;
+}
+
+function renderRequestStep() {
+  if (RF_STEP === 1) {
+    rfWrap('Step 1 of 3 — About You', `
+      <label>Full name</label><input id="rf_name" value="${rfVal('rf_name')}">
+      <label>Mobile number (with country code)</label><input id="rf_mobile" placeholder="9198XXXXXXXX" value="${rfVal('rf_mobile')}">
+      <label>Email (optional)</label><input id="rf_email" value="${rfVal('rf_email')}">
+      <div class="row">
+        <div><label>Age</label><input id="rf_age" type="number" value="${rfVal('rf_age')}"></div>
+        <div><label>Gender</label><select id="rf_gender">${['Male','Female','Other'].map(g=>rfOpt(g,g,'rf_gender')).join('')}</select></div>
+      </div>
+      <div class="row">
+        <div><label>Height (cm)</label><input id="rf_height" type="number" value="${rfVal('rf_height')}"></div>
+        <div><label>Weight (kg)</label><input id="rf_weight" type="number" value="${rfVal('rf_weight')}"></div>
+      </div>`,
+      `<button type="button" class="btn btn-primary" data-act="rfNext">Next</button>`);
+  } else if (RF_STEP === 2) {
+    rfWrap('Step 2 of 3 — Your Goal', `
+      <label>Fitness goal</label><select id="rf_goal">${[
+        'Weight Loss','Fat Loss','Muscle Gain','Gain Weight','Body Recomposition','Strength','General Fitness'
+      ].map(g=>rfOpt(g,g,'rf_goal')).join('')}</select>
+      <label>Target weight (kg, optional)</label><input id="rf_target_weight" type="number" value="${rfVal('rf_target_weight')}">
+      <label>Activity level</label><select id="rf_activity">
+        ${rfOpt('sedentary','Sedentary (little/no exercise)','rf_activity')}
+        ${rfOpt('light','Lightly active (1-3 days/week)','rf_activity')}
+        ${rfOpt('moderate','Moderately active (3-5 days/week)','rf_activity')}
+        ${rfOpt('active','Active (6-7 days/week)','rf_activity')}
+        ${rfOpt('very_active','Very active (physical job + training)','rf_activity')}
+      </select>`,
+      `<button type="button" class="btn btn-ghost" data-act="rfBack">Back</button>
+       <button type="button" class="btn btn-primary" data-act="rfNext">Next</button>`);
+  } else {
+    rfWrap('Step 3 of 3 — Food & Lifestyle', `
+      <label>Food preference</label><select id="rf_diet">${['Vegetarian','Eggetarian','Non-vegetarian','Vegan'].map(g=>rfOpt(g,g,'rf_diet')).join('')}</select>
+      <label>Cuisine preference</label><select id="rf_cuisine">${[
+        ['mixed','Mixed / No preference'],['north','North Indian'],['south','South Indian'],
+        ['punjabi','Punjabi'],['gujarati','Gujarati'],['bengali','Bengali'],['continental','Continental']
+      ].map(([v,l])=>rfOpt(v,l,'rf_cuisine')).join('')}</select>
+      <label>Foods you don't like (optional)</label><textarea id="rf_dislikes" rows="2" placeholder="e.g. broccoli, mushroom">${rfVal('rf_dislikes')}</textarea>
+      <div class="row">
+        <div><label>Meals per day</label><select id="rf_meals_per_day">${[2,3,4,5].map(n=>rfOpt(String(n),String(n),'rf_meals_per_day')).join('')}</select></div>
+        <div><label>Budget</label><select id="rf_budget">${['Budget','Moderate','Premium'].map(g=>rfOpt(g,g,'rf_budget')).join('')}</select></div>
+      </div>
+      <label>Cooking availability</label><select id="rf_cooking">${[
+        'I cook daily','I can cook once a day','I meal prep','I mostly eat outside'
+      ].map(g=>rfOpt(g,g,'rf_cooking')).join('')}</select>
+      <label>Injuries / medical conditions (optional)</label><textarea id="rf_med" rows="2" placeholder="e.g. knee injury, back pain, asthma">${rfVal('rf_med')}</textarea>
+      <label>Food allergies (optional)</label><textarea id="rf_allergies" rows="2" placeholder="e.g. peanuts, lactose intolerant">${rfVal('rf_allergies')}</textarea>`,
+      `<button type="button" class="btn btn-ghost" data-act="rfBack">Back</button>
+       <button type="button" class="btn btn-primary" data-act="rfSubmit">Send Request</button>`);
+  }
+}
+
+async function submitRequest() {
+  captureStep();
   const b = {
-    name: v('rf_name'), mobile: v('rf_mobile'), email: v('rf_email'),
-    age: Number(v('rf_age')) || null, gender: v('rf_gender'),
-    height_cm: Number(v('rf_height')) || null, weight_kg: Number(v('rf_weight')) || null,
-    goal: v('rf_goal'), diet_type: v('rf_diet'), medical_notes: v('rf_med'), allergies: v('rf_allergies'),
-    plan_id: planId, plan_option_id: optionId
+    name: RF_STATE.rf_name, mobile: RF_STATE.rf_mobile, email: RF_STATE.rf_email,
+    age: Number(RF_STATE.rf_age) || null, gender: RF_STATE.rf_gender,
+    height_cm: Number(RF_STATE.rf_height) || null, weight_kg: Number(RF_STATE.rf_weight) || null,
+    goal: RF_STATE.rf_goal, target_weight_kg: Number(RF_STATE.rf_target_weight) || null, activity_level: RF_STATE.rf_activity,
+    diet_type: RF_STATE.rf_diet, cuisine: RF_STATE.rf_cuisine, dislikes: RF_STATE.rf_dislikes,
+    meals_per_day: Number(RF_STATE.rf_meals_per_day) || null, cooking_pref: RF_STATE.rf_cooking, budget: RF_STATE.rf_budget,
+    medical_notes: RF_STATE.rf_med, allergies: RF_STATE.rf_allergies,
+    plan_id: RF_PLAN, plan_option_id: RF_OPTION
   };
-  if (!b.name || !b.mobile) return toast('Name and mobile are required.');
+  if (!b.name || !b.mobile) { RF_STEP = 1; renderRequestStep(); return toast('Name and mobile are required.'); }
   const r = await api('/api/requests', { method: 'POST', body: b });
   document.getElementById('modalRoot').innerHTML = `
     <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
       <div class="card" style="max-width:420px;width:92%;text-align:center">
         <h3>Request Received</h3>
-        <p>Thanks ${b.name.split(' ')[0]}! Your request has been recorded.</p>
+        <p>Thanks ${b.name.split(' ')[0]}! Your personalized plan request has been recorded.</p>
         ${r.whatsapp.delivered
           ? `<p>We've notified your trainer automatically.</p>`
           : `<p>Tap below to notify your trainer on WhatsApp so we can arrange manual payment.</p>
@@ -169,6 +229,8 @@ function renderClient() {
         <button class="btn btn-ghost" data-act="logWeight">Save & recalc BMI</button>
         <div id="wResult"></div>
       </div>
+      ${c.calorie_target ? `<div class="card"><b>Your Daily Targets</b><br>
+        ${c.calorie_target} kcal · ${c.protein_target}g protein · ${c.carbs_target}g carbs · ${c.fat_target}g fat</div>` : ''}
     </div>
     <h3 style="margin-top:24px">Today's Workout</h3>
     ${renderTodayWorkout(STATE.workout)}
@@ -190,12 +252,16 @@ function renderTodayWorkout(workout) {
     ${day.items.map(i => `<tr><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds}s</td></tr>`).join('')}
     </table></div>`;
 }
+function mealMacros(m) {
+  if (m.calories == null) return '<span style="color:var(--mist)">—</span>';
+  return `${m.calories} kcal · ${m.protein_g}g P · ${m.carbs_g}g C · ${m.fat_g}g F`;
+}
 function renderTodayDiet(diet) {
   if (!diet || !diet.length) return `<p style="color:var(--mist)">No diet plan assigned yet.</p>`;
   const day = diet[dayIndexToday() % diet.length];
   return `<div class="card"><b>${day.label}</b><p style="color:var(--mist);font-size:13px">${day.guideline || ''}</p>
-    <table><tr><th>Meal</th><th>Items</th></tr>
-    ${day.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td></tr>`).join('')}
+    <table><tr><th>Meal</th><th>Items</th><th>Macros</th></tr>
+    ${day.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('')}
     </table></div>`;
 }
 function renderBmiHistory(hist) {
@@ -287,6 +353,13 @@ function viewRequestModal(id) {
       ${detailRow('Weight (kg)', r.weight_kg)}
       ${detailRow('Goal', r.goal)}
       ${detailRow('Diet type', r.diet_type)}
+      ${detailRow('Target weight (kg)', r.target_weight_kg)}
+      ${detailRow('Activity level', r.activity_level)}
+      ${detailRow('Cuisine preference', r.cuisine)}
+      ${detailRow('Foods disliked', r.dislikes)}
+      ${detailRow('Meals per day', r.meals_per_day)}
+      ${detailRow('Cooking availability', r.cooking_pref)}
+      ${detailRow('Budget', r.budget)}
       ${detailRow('Injuries / medical conditions', r.medical_notes)}
       ${detailRow('Food allergies', r.allergies)}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
@@ -306,8 +379,17 @@ function viewClientModal(id) {
       ${detailRow('Started', c.start_date)}
       ${detailRow('Ends', c.end_date)}
       ${detailRow('Height (cm)', c.height_cm)}
+      ${detailRow('Weight (kg)', c.weight_kg)}
       ${detailRow('Goal', c.goal)}
+      ${detailRow('Target weight (kg)', c.target_weight_kg)}
       ${detailRow('Diet type', c.diet_type)}
+      ${detailRow('Activity level', c.activity_level)}
+      ${detailRow('Cuisine preference', c.cuisine)}
+      ${detailRow('Foods disliked', c.dislikes)}
+      ${detailRow('Meals per day', c.meals_per_day)}
+      ${detailRow('Cooking availability', c.cooking_pref)}
+      ${detailRow('Budget', c.budget)}
+      ${detailRow('Daily targets', c.calorie_target ? `${c.calorie_target} kcal · ${c.protein_target}g P · ${c.carbs_target}g C · ${c.fat_target}g F` : '')}
       ${detailRow('Injuries / medical conditions', c.notes)}
       ${detailRow('Food allergies', c.allergies)}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
@@ -331,8 +413,8 @@ async function viewPlanModal(kind, id) {
         <div style="margin-top:16px">
           <b>${d.label}</b>
           ${d.guideline ? `<p style="color:var(--mist);font-size:13px">${d.guideline}</p>` : ''}
-          <table><tr><th>Meal</th><th>Items</th></tr>
-          ${d.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--mist)">No meals added.</td></tr>'}
+          <table><tr><th>Meal</th><th>Items</th><th>Macros</th></tr>
+          ${d.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--mist)">No meals added.</td></tr>'}
           </table>
         </div>`).join('') || '<p style="color:var(--mist);margin-top:12px">This plan has no days set up yet.</p>'}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
@@ -351,7 +433,9 @@ document.addEventListener('click', async (e) => {
     else if (act === 'scrollPlans') document.getElementById('plans').scrollIntoView({ behavior: 'smooth' });
     else if (act === 'scrollBmi') document.getElementById('bmi').scrollIntoView({ behavior: 'smooth' });
     else if (act === 'request') requestFormModal(t.dataset.plan, t.dataset.option);
-    else if (act === 'submitRequest') await submitRequest(t.dataset.plan, t.dataset.option);
+    else if (act === 'rfNext') { captureStep(); RF_STEP++; renderRequestStep(); }
+    else if (act === 'rfBack') { captureStep(); RF_STEP--; renderRequestStep(); }
+    else if (act === 'rfSubmit') await submitRequest();
     else if (act === 'calcBmi') {
       const h = Number(document.getElementById('bmiH').value), w = Number(document.getElementById('bmiW').value);
       if (!h || !w) return toast('Enter height and weight.');
