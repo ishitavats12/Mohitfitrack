@@ -6,6 +6,7 @@ const path = require('node:path');
 const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
 const { seedIfEmpty, migrateWorkoutDayLabels } = require('./seed');
 const { sendWhatsApp, waLink } = require('./notify');
+const { calcTargets, generateDietPlan } = require('./nutrition');
 
 seedIfEmpty();
 migrateWorkoutDayLabels();
@@ -158,11 +159,16 @@ route('POST', '/api/requests', null, async (req, res) => {
   if (!b.name || !b.mobile || !b.plan_id || !b.plan_option_id) return json(res, 400, { error: 'missing_fields' });
   const id = nid();
   run(`INSERT INTO subscription_requests
-    (id,name,mobile,email,age,gender,height_cm,weight_kg,goal,diet_type,medical_notes,allergies,plan_id,plan_option_id,status,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)`,
+    (id,name,mobile,email,age,gender,height_cm,weight_kg,goal,diet_type,medical_notes,allergies,
+     target_weight_kg,activity_level,cuisine,dislikes,meals_per_day,cooking_pref,budget,
+     plan_id,plan_option_id,status,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)`,
     id, b.name, b.mobile, b.email || null, b.age || null, b.gender || null,
     b.height_cm || null, b.weight_kg || null, b.goal || null, b.diet_type || null,
-    b.medical_notes || null, b.allergies || null, b.plan_id, b.plan_option_id, now());
+    b.medical_notes || null, b.allergies || null,
+    b.target_weight_kg || null, b.activity_level || null, b.cuisine || null, b.dislikes || null,
+    b.meals_per_day || null, b.cooking_pref || null, b.budget || null,
+    b.plan_id, b.plan_option_id, now());
 
   const plan = q1('SELECT * FROM membership_plans WHERE id=?', b.plan_id);
   const opt = q1('SELECT * FROM plan_options WHERE id=?', b.plan_option_id);
@@ -252,6 +258,36 @@ route('POST', '/api/t/requests/:id/status', 'trainer', async (req, res, ctx, par
   json(res, 200, { ok: true });
 });
 
+// Builds a brand-new personalized diet plan (diet_plans/diet_days/meals rows,
+// is_template=0) from a subscription request's assessment answers, using the
+// calorie/macro calculator + rule-based generator in nutrition.js. Returns
+// the new plan's id plus the computed daily targets.
+function createPersonalizedDietPlan(reqRow) {
+  const targets = calcTargets({
+    age: reqRow.age, gender: reqRow.gender, height_cm: reqRow.height_cm,
+    weight_kg: reqRow.weight_kg, activity_level: reqRow.activity_level, goal: reqRow.goal
+  });
+  const days = generateDietPlan({
+    food_pref: reqRow.diet_type, cuisine: reqRow.cuisine,
+    dislikes: reqRow.dislikes, allergies: reqRow.allergies, meals_per_day: reqRow.meals_per_day
+  });
+  const planId = nid();
+  run('INSERT INTO diet_plans(id,name,is_template) VALUES(?,?,0)', planId, `${reqRow.name}'s Personalized Plan`);
+  for (const d of days) {
+    const dayId = nid();
+    const guideline = `Daily target: ~${targets.calories} kcal · ${targets.protein_g}g protein · ${targets.carbs_g}g carbs · ${targets.fat_g}g fat`;
+    run(`INSERT INTO diet_days(id,plan_id,day_index,label,guideline,calories_target,protein_target,carbs_target,fat_target)
+      VALUES(?,?,?,?,?,?,?,?,?)`,
+      dayId, planId, d.day_index, d.label, guideline, targets.calories, targets.protein_g, targets.carbs_g, targets.fat_g);
+    d.meals.forEach((m, i) => {
+      run(`INSERT INTO meals(id,day_id,sort,meal_name,items_text,note,calories,protein_g,carbs_g,fat_g)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        nid(), dayId, i, m.meal_name, m.items_text, m.note, m.calories, m.protein_g, m.carbs_g, m.fat_g);
+    });
+  }
+  return { planId, targets };
+}
+
 route('POST', '/api/t/requests/:id/activate', 'trainer', async (req, res, ctx, params) => {
   const reqRow = q1('SELECT * FROM subscription_requests WHERE id=?', params.id);
   if (!reqRow) return json(res, 404, { error: 'not_found' });
@@ -270,14 +306,25 @@ route('POST', '/api/t/requests/:id/activate', 'trainer', async (req, res, ctx, p
   let client = clientRow(user.id);
   const start = today();
   const end = addDays(start, opt.duration_days);
+  const { planId: dietPlanId, targets } = createPersonalizedDietPlan(reqRow);
   if (!client) {
     const cid = nid();
-    run(`INSERT INTO clients(id,user_id,height_cm,goal,diet_type,membership_status,plan_id,plan_option_id,start_date,end_date,notes,allergies,created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      cid, user.id, reqRow.height_cm, reqRow.goal, reqRow.diet_type, 'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, reqRow.medical_notes, reqRow.allergies, now());
+    run(`INSERT INTO clients(id,user_id,height_cm,weight_kg,goal,diet_type,membership_status,plan_id,plan_option_id,
+      start_date,end_date,notes,allergies,target_weight_kg,activity_level,cuisine,dislikes,meals_per_day,cooking_pref,budget,
+      diet_plan_id,calorie_target,protein_target,carbs_target,fat_target,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      cid, user.id, reqRow.height_cm, reqRow.weight_kg, reqRow.goal, reqRow.diet_type, 'ACTIVE', reqRow.plan_id, reqRow.plan_option_id,
+      start, end, reqRow.medical_notes, reqRow.allergies, reqRow.target_weight_kg, reqRow.activity_level, reqRow.cuisine,
+      reqRow.dislikes, reqRow.meals_per_day, reqRow.cooking_pref, reqRow.budget,
+      dietPlanId, targets.calories, targets.protein_g, targets.carbs_g, targets.fat_g, now());
   } else {
-    run('UPDATE clients SET membership_status=?, plan_id=?, plan_option_id=?, start_date=?, end_date=?, notes=?, allergies=? WHERE id=?',
-      'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, reqRow.medical_notes, reqRow.allergies, client.id);
+    run(`UPDATE clients SET membership_status=?, plan_id=?, plan_option_id=?, start_date=?, end_date=?, notes=?, allergies=?,
+      height_cm=?, weight_kg=?, target_weight_kg=?, activity_level=?, cuisine=?, dislikes=?, meals_per_day=?, cooking_pref=?, budget=?,
+      diet_plan_id=?, calorie_target=?, protein_target=?, carbs_target=?, fat_target=? WHERE id=?`,
+      'ACTIVE', reqRow.plan_id, reqRow.plan_option_id, start, end, reqRow.medical_notes, reqRow.allergies,
+      reqRow.height_cm, reqRow.weight_kg, reqRow.target_weight_kg, reqRow.activity_level, reqRow.cuisine,
+      reqRow.dislikes, reqRow.meals_per_day, reqRow.cooking_pref, reqRow.budget,
+      dietPlanId, targets.calories, targets.protein_g, targets.carbs_g, targets.fat_g, client.id);
   }
   run('UPDATE subscription_requests SET status=?, client_id=? WHERE id=?', 'ACTIVE', clientRow(user.id).id, params.id);
   json(res, 200, { ok: true, mobile: user.mobile, tempPassword });
