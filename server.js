@@ -4,12 +4,14 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
-const { seedIfEmpty, migrateWorkoutDayLabels } = require('./seed');
+const { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary } = require('./seed');
 const { sendWhatsApp, waLink } = require('./notify');
 const { calcTargets, generateDietPlan } = require('./nutrition');
 
 seedIfEmpty();
 migrateWorkoutDayLabels();
+migrateRealWorkoutContent();
+seedExerciseLibrary();
 
 const PORT = process.env.PORT || 10000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
@@ -363,6 +365,30 @@ route('GET', '/api/t/plans/diet/:id', 'trainer', (req, res, ctx, params) => {
   const days = q('SELECT * FROM diet_days WHERE plan_id=? ORDER BY day_index', plan.id);
   const full = days.map(d => ({ ...d, meals: q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id) }));
   json(res, 200, { plan, days: full });
+});
+
+// ---------- exercise library (photos can be uploaded here now, content
+// built in; the full create/edit workout builder is still to come) ----------
+route('GET', '/api/t/exercises', 'trainer', (req, res) => {
+  json(res, 200, { exercises: q('SELECT * FROM exercises ORDER BY name') });
+});
+
+route('POST', '/api/t/exercises/:id/photo', 'trainer', async (req, res, ctx, params) => {
+  // Images are accepted as a data: URL (client resizes to a small JPEG
+  // before sending) and stored inline — the CSP's "img-src 'self' data:"
+  // already allows this, so no separate upload/static-file plumbing is
+  // needed. 400KB covers a resized photo comfortably with headroom.
+  const b = await readBody(req, 600_000);
+  const image = String(b.image || '');
+  if (!/^data:image\/(jpeg|png|webp);base64,/.test(image)) return json(res, 400, { error: 'bad_image' });
+  if (image.length > 400_000) return json(res, 400, { error: 'image_too_large' });
+  const exRow = q1('SELECT * FROM exercises WHERE id=?', params.id);
+  if (!exRow) return json(res, 404, { error: 'not_found' });
+  run('UPDATE exercises SET image_url=? WHERE id=?', image, exRow.id);
+  // Propagate to every workout_items row for this exercise name, so
+  // assigned plans and client views pick up the photo immediately too.
+  run('UPDATE workout_items SET image_url=? WHERE exercise_name=?', image, exRow.name);
+  json(res, 200, { ok: true });
 });
 
 // ---------- static file serving ----------
