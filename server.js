@@ -146,9 +146,14 @@ function publicState() {
     ...p,
     options: q('SELECT * FROM plan_options WHERE plan_id=? ORDER BY duration_days', p.id)
   }));
+  const approved = q(`SELECT rating, text, goal, coaching_experience, display_name, created_at
+                      FROM reviews WHERE status='APPROVED' ORDER BY created_at DESC LIMIT 24`);
+  const overallRating = approved.length ? Math.round((approved.reduce((s, r) => s + r.rating, 0) / approved.length) * 10) / 10 : null;
   return {
     plans,
-    testimonials: kvGet('testimonials', []),
+    reviews: approved,
+    overallRating,
+    reviewCount: approved.length,
     trainerWhatsapp: kvGet('trainer_whatsapp', '919915883984')
   };
 }
@@ -207,12 +212,18 @@ function fullState(user) {
     const clients = q(`SELECT c.*, u.name, u.mobile FROM clients c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC`);
     const workoutTemplates = q('SELECT * FROM workout_plans WHERE is_template=1');
     const dietTemplates = q('SELECT * FROM diet_plans WHERE is_template=1');
-    return { role: 'trainer', name: user.name, requests, clients, workoutTemplates, dietTemplates, settings: { trainerWhatsapp: kvGet('trainer_whatsapp'), trainerUpi: kvGet('trainer_upi') } };
+    const sessions = q(`SELECT s.*, u.name AS client_name FROM coaching_sessions s
+                         JOIN clients c ON c.id=s.client_id JOIN users u ON u.id=c.user_id
+                         ORDER BY s.created_at DESC`);
+    const reviews = q('SELECT * FROM reviews ORDER BY created_at DESC');
+    return { role: 'trainer', name: user.name, requests, clients, workoutTemplates, dietTemplates, sessions, reviews, settings: { trainerWhatsapp: kvGet('trainer_whatsapp'), trainerUpi: kvGet('trainer_upi') } };
   }
   const c = clientRow(user.id);
-  let workout = null, diet = null, bmiHistory = [];
+  let workout = null, diet = null, bmiHistory = [], sessions = [], reviews = [];
   if (c) {
     bmiHistory = q('SELECT * FROM bmi_records WHERE client_id=? ORDER BY date', c.id);
+    sessions = q('SELECT * FROM coaching_sessions WHERE client_id=? ORDER BY created_at DESC', c.id);
+    reviews = q('SELECT * FROM reviews WHERE client_id=? ORDER BY created_at DESC', c.id);
     if (c.workout_plan_id) {
       const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', c.workout_plan_id);
       workout = days.map(d => ({ ...d, items: q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id) }));
@@ -222,7 +233,7 @@ function fullState(user) {
       diet = days.map(d => ({ ...d, meals: q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id) }));
     }
   }
-  return { role: 'client', name: user.name, client: c, workout, diet, bmiHistory };
+  return { role: 'client', name: user.name, client: c, workout, diet, bmiHistory, sessions, reviews };
 }
 
 route('GET', '/api/state', 'any', (req, res, ctx) => json(res, 200, fullState(ctx.user)));
@@ -240,6 +251,74 @@ route('POST', '/api/me/weight', 'client', async (req, res, ctx) => {
     nid(), c.id, today(), height, weight, bmi, bmiCat(bmi));
   if (b.height_cm) run('UPDATE clients SET height_cm=? WHERE id=?', height, c.id);
   json(res, 200, { bmi, category: bmiCat(bmi) });
+});
+
+// ---------- 1-on-1 coaching sessions (online or in-person) ----------
+route('POST', '/api/me/sessions', 'client', async (req, res, ctx) => {
+  if (limited('session:' + ctx.user.id, 10, 3_600_000)) return json(res, 429, { error: 'rate_limited' });
+  const c = clientRow(ctx.user.id);
+  if (!c) return json(res, 400, { error: 'no_client_profile' });
+  const b = await readBody(req, 2_000);
+  const type = b.type === 'in_person' ? 'in_person' : 'online';
+  if (!b.date || !b.time) return json(res, 400, { error: 'missing_fields' });
+  const id = nid();
+  run(`INSERT INTO coaching_sessions(id,client_id,type,requested_date,requested_time,duration_minutes,status,client_note,created_at,updated_at)
+       VALUES(?,?,?,?,?,?, 'REQUESTED',?,?,?)`,
+    id, c.id, type, String(b.date).slice(0, 10), String(b.time).slice(0, 5), Number(b.duration_minutes) || 45,
+    String(b.note || '').slice(0, 400), now(), now());
+
+  const trainerWa = kvGet('trainer_whatsapp', '919915883984');
+  const text = `New 1-on-1 session request (${type === 'online' ? 'Online' : 'In-person'}):\nClient: ${ctx.user.name}\nRequested: ${b.date} at ${b.time}\n${b.note ? 'Note: ' + b.note : ''}\nConfirm or decline from your trainer dashboard.`;
+  const result = await sendWhatsApp(trainerWa, text);
+  const link = waLink(trainerWa, text);
+  json(res, 200, { id, status: 'REQUESTED', whatsapp: { ...result, link } });
+});
+
+// ---------- reviews (genuine clients only, moderated before going public) ----------
+route('POST', '/api/me/reviews', 'client', async (req, res, ctx) => {
+  const c = clientRow(ctx.user.id);
+  if (!c) return json(res, 400, { error: 'no_client_profile' });
+  const b = await readBody(req, 2_000);
+  const rating = Number(b.rating);
+  if (!rating || rating < 1 || rating > 5) return json(res, 400, { error: 'bad_rating' });
+  const existing = q1('SELECT * FROM reviews WHERE client_id=?', c.id);
+  const fields = {
+    rating, text: String(b.text || '').slice(0, 800), goal: String(b.goal || c.goal || '').slice(0, 80),
+    coaching_experience: String(b.coaching_experience || '').slice(0, 400), display_name: ctx.user.name
+  };
+  if (existing) {
+    // Editing a review re-queues it for moderation rather than letting an
+    // edited review stay published under the old approval.
+    run(`UPDATE reviews SET rating=?,text=?,goal=?,coaching_experience=?,display_name=?,status='PENDING',updated_at=? WHERE id=?`,
+      fields.rating, fields.text, fields.goal, fields.coaching_experience, fields.display_name, now(), existing.id);
+    return json(res, 200, { id: existing.id, status: 'PENDING' });
+  }
+  const id = nid();
+  run(`INSERT INTO reviews(id,client_id,rating,text,goal,coaching_experience,display_name,status,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?, 'PENDING',?,?)`,
+    id, c.id, fields.rating, fields.text, fields.goal, fields.coaching_experience, fields.display_name, now(), now());
+  json(res, 200, { id, status: 'PENDING' });
+});
+
+route('POST', '/api/t/reviews/:id/moderate', 'trainer', async (req, res, ctx, params) => {
+  const review = q1('SELECT * FROM reviews WHERE id=?', params.id);
+  if (!review) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 500);
+  if (!['APPROVED', 'REJECTED', 'PENDING'].includes(b.status)) return json(res, 400, { error: 'bad_status' });
+  run('UPDATE reviews SET status=?, updated_at=? WHERE id=?', b.status, now(), review.id);
+  json(res, 200, { ok: true });
+});
+
+route('POST', '/api/t/sessions/:id/respond', 'trainer', async (req, res, ctx, params) => {
+  const sess = q1('SELECT * FROM coaching_sessions WHERE id=?', params.id);
+  if (!sess) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 2_000);
+  const allowed = ['CONFIRMED', 'DECLINED', 'COMPLETED', 'CANCELLED'];
+  if (!allowed.includes(b.status)) return json(res, 400, { error: 'bad_status' });
+  run(`UPDATE coaching_sessions SET status=?, confirmed_date=?, confirmed_time=?, location_or_link=?, trainer_note=?, updated_at=? WHERE id=?`,
+    b.status, b.confirmed_date || sess.requested_date, b.confirmed_time || sess.requested_time,
+    b.location_or_link || null, b.trainer_note || null, now(), sess.id);
+  json(res, 200, { ok: true });
 });
 
 // ---------- BMI calculator (public, stateless) ----------
@@ -357,6 +436,59 @@ route('GET', '/api/t/plans/workout/:id', 'trainer', (req, res, ctx, params) => {
   const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', plan.id);
   const full = days.map(d => ({ ...d, items: q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id) }));
   json(res, 200, { plan, days: full });
+});
+
+// Replace a single day's exercises in one atomic write (the trainer edits
+// the whole day's list client-side, then saves it as a unit). History in
+// workout_completions is untouched — it stores its own name/sets/reps
+// snapshot at completion time, not a live FK to these rows, so editing or
+// removing an exercise here never rewrites past activity.
+route('POST', '/api/t/plans/workout/:planId/days/:dayId/items', 'trainer', async (req, res, ctx, params) => {
+  const day = q1('SELECT * FROM workout_days WHERE id=? AND plan_id=?', params.dayId, params.planId);
+  if (!day) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 100_000);
+  const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
+  for (const it of items) {
+    if (!it || !String(it.exercise_name || '').trim()) return json(res, 400, { error: 'exercise_name_required' });
+  }
+  run('DELETE FROM workout_items WHERE day_id=?', day.id);
+  items.forEach((it, i) => {
+    run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      nid(), day.id, i,
+      String(it.exercise_name).slice(0, 120), String(it.target || '').slice(0, 200),
+      Number(it.sets) || null, String(it.reps || '').slice(0, 30), Number(it.rest_seconds) || null,
+      String(it.instructions || '').slice(0, 600), String(it.form_control || '').slice(0, 400),
+      it.image_url || null);
+  });
+  run('UPDATE workout_plans SET updated_at=? WHERE id=?', now(), params.planId);
+  json(res, 200, { ok: true });
+});
+
+// Duplicate a master template into an independent, trainer-owned copy
+// (optionally tied to one client) — editing the copy never touches the
+// master, and other clients assigned the master still get the original.
+route('POST', '/api/t/plans/workout/:id/duplicate', 'trainer', async (req, res, ctx, params) => {
+  const src = q1('SELECT * FROM workout_plans WHERE id=?', params.id);
+  if (!src) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 2_000);
+  const newId = nid();
+  const name = String(b.name || `${src.name} — Copy`).slice(0, 120);
+  run('INSERT INTO workout_plans(id,name,is_template,client_id,source_template_id,created_at,updated_at) VALUES(?,?,0,?,?,?,?)',
+    newId, name, b.client_id || null, src.id, now(), now());
+  const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', src.id);
+  for (const d of days) {
+    const newDayId = nid();
+    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', newDayId, newId, d.day_index, d.label);
+    const items = q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id);
+    for (const it of items) {
+      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        nid(), newDayId, it.sort, it.exercise_name, it.target, it.sets, it.reps, it.rest_seconds, it.instructions, it.form_control, it.image_url);
+    }
+  }
+  if (b.client_id) run('UPDATE clients SET workout_plan_id=? WHERE id=?', newId, b.client_id);
+  json(res, 200, { id: newId });
 });
 
 route('GET', '/api/t/plans/diet/:id', 'trainer', (req, res, ctx, params) => {
