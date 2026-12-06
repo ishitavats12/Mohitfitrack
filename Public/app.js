@@ -60,7 +60,18 @@ const FEATURE_ICONS = {
   thali: '<path d="M21 12a9 9 0 11-9-9" stroke-width="1.6" stroke-linecap="round"/><path d="M12 3v9l6 3" stroke-width="1.6" stroke-linecap="round"/>',
   target: '<circle cx="12" cy="12" r="8" stroke-width="1.6"/><circle cx="12" cy="12" r="4" stroke-width="1.6"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/>',
   chat: '<path d="M4 5h16v11H9l-5 4V5z" stroke-width="1.6" stroke-linejoin="round"/>',
-  rupee: '<path d="M6 4h10M6 9h10M6 4c4 0 6 1.6 6 4s-2 4-6 4h-1l8 7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+  rupee: '<path d="M6 4h10M6 9h10M6 4c4 0 6 1.6 6 4s-2 4-6 4h-1l8 7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2" stroke-width="1.6"/><path d="M3 9h18M8 3v4M16 3v4" stroke-width="1.6" stroke-linecap="round"/><circle cx="8.5" cy="14" r="1" fill="currentColor"/><circle cx="12" cy="14" r="1" fill="currentColor"/><circle cx="15.5" cy="14" r="1" fill="currentColor"/>'
+};
+
+// Original line-icon set for the goal-selection cards — simple stroke
+// glyphs, not copied from any brand or icon library.
+const GOAL_ICONS = {
+  weightLoss: '<path d="M4 17l5-6 4 4 7-9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 6h5v5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  muscle: '<rect x="2" y="10" width="3" height="4" rx="1" stroke-width="1.5"/><rect x="19" y="10" width="3" height="4" rx="1" stroke-width="1.5"/><rect x="6" y="8.5" width="2.2" height="7" rx="1" stroke-width="1.5"/><rect x="15.8" y="8.5" width="2.2" height="7" rx="1" stroke-width="1.5"/><line x1="8.2" y1="12" x2="15.8" y2="12" stroke-width="1.5"/>',
+  strength: '<line x1="2" y1="12" x2="22" y2="12" stroke-width="1.6" stroke-linecap="round"/><rect x="4" y="8" width="3" height="8" rx="1" stroke-width="1.6"/><rect x="17" y="8" width="3" height="8" rx="1" stroke-width="1.6"/>',
+  conditioning: '<path d="M2 13h4l2-7 4 14 2-7h8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  beginner: '<path d="M12 21V11" stroke-width="1.6" stroke-linecap="round"/><path d="M12 11C12 7 9 5 5 5c0 4 2 7 7 6z" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 11c0-4 3-6 7-6 0 4-2 7-7 6z" stroke-width="1.4" stroke-linejoin="round"/>'
 };
 
 function featureCard(iconKey, title, body) {
@@ -68,6 +79,18 @@ function featureCard(iconKey, title, body) {
     <div class="icon"><svg viewBox="0 0 24 24">${FEATURE_ICONS[iconKey]}</svg></div>
     <div><h3>${title}</h3><p>${body}</p></div>
   </div>`;
+}
+
+function goalCard(iconKey, title, body) {
+  return `<div class="card goal-card" data-act="scrollPlans">
+    <div class="goal-icon"><svg viewBox="0 0 24 24">${GOAL_ICONS[iconKey]}</svg></div>
+    <h3>${title}</h3>
+    <p>${body}</p>
+  </div>`;
+}
+
+function starString(rating) {
+  return '★'.repeat(rating) + '☆'.repeat(5 - rating);
 }
 
 function renderPublic() {
@@ -94,11 +117,33 @@ function renderPublic() {
     </div>
   </div>
   <div class="section container">
+    <h2>What are you working towards?</h2>
+    <p class="sub">Pick what fits — it shapes the plan the assessment below builds for you.</p>
+    <div class="grid goal-grid">
+      ${goalCard('weightLoss', 'Weight Loss', 'Structured training and nutrition guidance for sustainable progress.')}
+      ${goalCard('muscle', 'Muscle Building', 'Personalized training and nutrition designed around muscle development.')}
+      ${goalCard('strength', 'Strength', 'Structured progressive training that builds real strength over time.')}
+      ${goalCard('conditioning', 'Fitness & Conditioning', 'Improve fitness, endurance and everyday movement.')}
+      ${goalCard('beginner', 'Beginner Fitness', 'A structured starting point if you\'re new to training.')}
+    </div>
+  </div>
+  <div class="section container how-it-works">
+    <h2>How MohitFitRack works</h2>
+    <p class="sub">Your plan isn't a PDF you get once — it keeps evolving with you.</p>
+    <div class="steps-row">
+      <div class="step"><span class="step-num">1</span><h3>Tell us your goals</h3><p>Goal, experience, training frequency, diet preference and what equipment you have.</p></div>
+      <div class="step"><span class="step-num">2</span><h3>Get your plan</h3><p>Mohit builds your personalized workout and nutrition plan around it.</p></div>
+      <div class="step"><span class="step-num">3</span><h3>Train & track</h3><p>Follow your plan, log workouts and weight, mark exercises complete.</p></div>
+      <div class="step"><span class="step-num">4</span><h3>Adjust & improve</h3><p>Mohit updates your plan as you progress — it's never a one-time file.</p></div>
+    </div>
+  </div>
+  <div class="section container">
     <h2>Why train here</h2>
     <p class="sub">Every plan is generated for the person, not copy-pasted from a template.</p>
     <div class="grid">
       ${featureCard('thali', 'Indian food, not a template', 'Breakfast, lunch and dinner built from North and South Indian, Punjabi, Gujarati and Bengali dishes you recognise — matched to your diet type and what you dislike.')}
       ${featureCard('target', 'Real calorie & macro targets', 'Your plan starts from your height, weight, activity level and goal, using a standard metabolic formula — not a one-size-fits-all number.')}
+      ${featureCard('calendar', '1-on-1 sessions, online or in-person', 'Book time directly with Mohit — a video call or an in-person session — and he confirms the time and details.')}
       ${featureCard('chat', 'Coaching over WhatsApp', 'Questions, check-ins and form corrections happen where you already are, not buried in an app you forget to open.')}
       ${featureCard('rupee', 'Simple UPI payment', 'Pay by UPI, submit your details, and your trainer activates your plan directly — no payment gateway, no hidden fees.')}
     </div>
@@ -141,8 +186,13 @@ function renderPublic() {
   </div>
   <div class="section container" id="testimonials">
     <h2>What clients say</h2>
+    ${PUB.overallRating ? `<p class="sub" style="margin-bottom:18px"><span style="color:var(--saffron);font-size:18px;letter-spacing:1px">${starString(Math.round(PUB.overallRating))}</span> ${PUB.overallRating} overall · ${PUB.reviewCount} review${PUB.reviewCount === 1 ? '' : 's'}</p>` : `<p class="sub">Genuine reviews from real clients — approved by Mohit, never written for the site.</p>`}
     <div class="grid">
-      ${(PUB.testimonials || []).map(t => `<div class="card">"${t.text}"<br><b>— ${t.name}</b></div>`).join('') || '<p style="color:var(--mist)">No testimonials yet — be among the first to build a plan.</p>'}
+      ${(PUB.reviews || []).map(r => `<div class="card">
+        <span style="color:var(--saffron);font-size:14px;letter-spacing:1px">${starString(r.rating)}</span>
+        ${r.text ? `<p style="margin:8px 0">"${r.text}"</p>` : ''}
+        <b style="font-size:13.5px">— ${r.display_name}</b>${r.goal ? `<span style="color:var(--mist);font-size:12.5px"> · ${r.goal}</span>` : ''}
+      </div>`).join('') || '<p style="color:var(--mist)">No reviews yet — be among the first to build a plan.</p>'}
     </div>
   </div>
   <footer class="site-footer">MOHITFITRACK · Personalized coaching, built around you</footer>
@@ -309,6 +359,41 @@ function renderClient() {
     ${renderTodayDiet(STATE.diet)}
     <h3 style="margin-top:24px">BMI History</h3>
     ${renderBmiHistory(STATE.bmiHistory)}
+
+    <h3 style="margin-top:24px">1-on-1 Sessions</h3>
+    <div class="grid">
+      <div class="card">
+        <b>Request a session</b>
+        <label>Type</label>
+        <select id="sessType"><option value="online">Online (video call)</option><option value="in_person">In-person</option></select>
+        <div class="row">
+          <div><label>Date</label><input id="sessDate" type="date"></div>
+          <div><label>Time</label><input id="sessTime" type="time"></div>
+        </div>
+        <label>Note (optional)</label>
+        <textarea id="sessNote" rows="2" placeholder="Anything your trainer should know"></textarea>
+        <button class="btn btn-primary" data-act="requestSession">Request Session</button>
+      </div>
+      <div class="card">
+        <b>Your sessions</b>
+        ${(STATE.sessions || []).length ? STATE.sessions.map(s => `
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+            <span class="badge badge-${s.status === 'CONFIRMED' ? 'active' : s.status === 'DECLINED' || s.status === 'CANCELLED' ? 'declined' : 'pending'}">${s.status}</span>
+            <span style="font-size:13px"> · ${s.type === 'online' ? 'Online' : 'In-person'} · Requested ${s.requested_date} ${s.requested_time}</span>
+            ${s.status === 'CONFIRMED' ? `<div style="font-size:13px;margin-top:4px">Confirmed: <b>${s.confirmed_date} ${s.confirmed_time}</b>${s.location_or_link ? `<br>${s.type === 'online' ? 'Link' : 'Location'}: ${s.location_or_link}` : ''}</div>` : ''}
+          </div>`).join('') : '<p style="color:var(--mist)">No sessions requested yet.</p>'}
+      </div>
+    </div>
+
+    <h3 style="margin-top:24px">Leave a Review</h3>
+    <div class="card" style="max-width:480px">
+      ${STATE.reviews && STATE.reviews[0] ? `<p style="color:var(--mist);font-size:13px">Your review is <b>${STATE.reviews[0].status}</b>. Submitting again replaces it and sends it back for review.</p>` : ''}
+      <label>Rating</label>
+      <select id="revRating">${[5,4,3,2,1].map(n => `<option value="${n}">${'★'.repeat(n)}${'☆'.repeat(5-n)}</option>`).join('')}</select>
+      <label>Your experience (optional)</label>
+      <textarea id="revText" rows="3" placeholder="What was your coaching experience like?">${STATE.reviews && STATE.reviews[0] ? STATE.reviews[0].text || '' : ''}</textarea>
+      <button class="btn btn-primary" data-act="submitReview">Submit Review</button>
+    </div>
     `}
   </div>`;
 }
@@ -402,6 +487,28 @@ function renderTrainer() {
           <button class="btn btn-ghost" data-act="viewPlan" data-kind="diet" data-id="${d.id}">View</button>
         </div>`).join('') || '<p style="color:var(--mist)">No diet plans yet.</p>'}
     </div>
+
+    <h2 style="margin-top:28px">1-on-1 Session Requests</h2>
+    <table><tr><th>Client</th><th>Type</th><th>Requested</th><th>Status</th><th>Action</th></tr>
+    ${(STATE.sessions || []).map(s => `<tr>
+      <td>${s.client_name}</td><td>${s.type === 'online' ? 'Online' : 'In-person'}</td>
+      <td>${s.requested_date} ${s.requested_time}</td>
+      <td><span class="badge badge-${s.status === 'CONFIRMED' ? 'active' : s.status === 'DECLINED' || s.status === 'CANCELLED' ? 'declined' : 'pending'}">${s.status}</span></td>
+      <td>${s.status === 'REQUESTED' ? `<button class="btn btn-ghost" data-act="confirmSession" data-id="${s.id}" data-date="${s.requested_date}" data-time="${s.requested_time}" data-type="${s.type}">Confirm</button>
+        <button class="btn btn-ghost" data-act="declineSession" data-id="${s.id}">Decline</button>` : s.status === 'CONFIRMED' ? `<button class="btn btn-ghost" data-act="completeSession" data-id="${s.id}">Mark Completed</button>` : ''}</td>
+    </tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No session requests yet.</td></tr>'}
+    </table>
+
+    <h2 style="margin-top:28px">Reviews</h2>
+    <table><tr><th>Client</th><th>Rating</th><th>Review</th><th>Status</th><th>Action</th></tr>
+    ${(STATE.reviews || []).map(r => `<tr>
+      <td>${r.display_name}</td><td>${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</td>
+      <td style="max-width:260px;font-size:13px">${r.text || ''}</td>
+      <td><span class="badge badge-${r.status === 'APPROVED' ? 'active' : r.status === 'REJECTED' ? 'declined' : 'pending'}">${r.status}</span></td>
+      <td>${r.status !== 'APPROVED' ? `<button class="btn btn-ghost" data-act="moderateReview" data-id="${r.id}" data-status="APPROVED">Approve</button>` : ''}
+          ${r.status !== 'REJECTED' ? `<button class="btn btn-ghost" data-act="moderateReview" data-id="${r.id}" data-status="REJECTED">Reject</button>` : ''}</td>
+    </tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No reviews yet.</td></tr>'}
+    </table>
   </div>
   <div id="modalRoot"></div>`;
 }
@@ -469,15 +576,28 @@ function viewClientModal(id) {
   </div>`;
 }
 
+let VP_KIND = null, VP_ID = null;
+
 async function viewPlanModal(kind, id) {
+  VP_KIND = kind; VP_ID = id;
   const r = await api(`/api/t/plans/${kind}/${id}`);
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:620px;width:94%;max-height:85vh;overflow:auto">
       <h3>${r.plan.name}</h3>
+      ${kind === 'workout' && r.plan.is_template ? `
+      <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="dupClient" style="width:auto;margin:0"><option value="">Duplicate for client…</option>
+          ${(STATE.clients || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
+        </select>
+        <button class="btn btn-ghost" data-act="duplicatePlan" data-id="${r.plan.id}">Duplicate &amp; Assign</button>
+      </div>` : ''}
       ${r.days.map(d => kind === 'workout' ? `
         <div style="margin-top:16px">
-          <b>${d.label}</b>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <b>${d.label}</b>
+            <button class="btn btn-ghost" data-act="editWorkoutDay" data-plan="${r.plan.id}" data-day="${d.id}" data-label="${d.label.replace(/"/g, '&quot;')}">Edit</button>
+          </div>
           <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
           ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${i.image_url}" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
           </table>
@@ -490,6 +610,59 @@ async function viewPlanModal(kind, id) {
           </table>
         </div>`).join('') || '<p style="color:var(--mist);margin-top:12px">This plan has no days set up yet.</p>'}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
+}
+
+// ---------- Edit a workout day's exercises ----------
+let WD_STATE = [], WD_PLAN_ID = null, WD_DAY_ID = null, WD_LABEL = '';
+
+function blankExercise() {
+  return { exercise_name: '', target: '', sets: 3, reps: '10', rest_seconds: 60, instructions: '', form_control: '', image_url: null };
+}
+
+function editWorkoutDayModal(planId, dayId, label, items) {
+  WD_PLAN_ID = planId; WD_DAY_ID = dayId; WD_LABEL = label;
+  WD_STATE = items.map(i => ({ ...i }));
+  renderEditWorkoutDay();
+}
+
+function wdCapture() {
+  document.querySelectorAll('[data-wd]').forEach(elm => {
+    const i = Number(elm.dataset.i), field = elm.dataset.wd;
+    if (WD_STATE[i]) WD_STATE[i][field] = elm.value;
+  });
+}
+
+function renderEditWorkoutDay() {
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
+    <div class="card" style="max-width:680px;width:96%;max-height:88vh;overflow:auto">
+      <h3>Edit — ${WD_LABEL}</h3>
+      ${WD_STATE.map((it, i) => `
+        <div class="card" style="margin-top:10px;padding:12px">
+          <div class="row">
+            <div><label>Exercise name</label><input data-wd="exercise_name" data-i="${i}" value="${(it.exercise_name || '').replace(/"/g, '&quot;')}"></div>
+            <div><label>Target muscles</label><input data-wd="target" data-i="${i}" value="${(it.target || '').replace(/"/g, '&quot;')}"></div>
+          </div>
+          <div class="row">
+            <div><label>Sets</label><input type="number" data-wd="sets" data-i="${i}" value="${it.sets || ''}"></div>
+            <div><label>Reps</label><input data-wd="reps" data-i="${i}" value="${it.reps || ''}"></div>
+            <div><label>Rest (sec)</label><input type="number" data-wd="rest_seconds" data-i="${i}" value="${it.rest_seconds || ''}"></div>
+          </div>
+          <label>How to perform</label><textarea data-wd="instructions" data-i="${i}" rows="2">${it.instructions || ''}</textarea>
+          <label>Form / control</label><textarea data-wd="form_control" data-i="${i}" rows="2">${it.form_control || ''}</textarea>
+          <div style="margin-top:6px;display:flex;gap:6px">
+            <button class="btn btn-ghost" data-act="wdMoveUp" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑ Move up</button>
+            <button class="btn btn-ghost" data-act="wdMoveDown" data-i="${i}" ${i === WD_STATE.length - 1 ? 'disabled' : ''}>↓ Move down</button>
+            <button class="btn btn-ghost" data-act="wdRemove" data-i="${i}">Remove</button>
+          </div>
+        </div>`).join('') || '<p style="color:var(--mist);margin-top:10px">No exercises yet — add one below.</p>'}
+      <div style="margin-top:12px"><button class="btn btn-ghost" data-act="wdAdd">+ Add Exercise</button></div>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <button class="btn btn-primary" data-act="wdSave">Save Changes</button>
+        <button class="btn btn-ghost" data-act="wdCancel">Cancel</button>
+      </div>
     </div>
   </div>`;
 }
@@ -545,6 +718,25 @@ async function exerciseLibraryModal() {
   </div>`;
 }
 
+function confirmSessionModal(id, date, time, type) {
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:420px;width:92%">
+      <h3>Confirm Session</h3>
+      <div class="row">
+        <div><label>Date</label><input id="confDate" type="date" value="${date}"></div>
+        <div><label>Time</label><input id="confTime" type="time" value="${time}"></div>
+      </div>
+      <label>${type === 'online' ? 'Video call link' : 'Location / address'}</label>
+      <input id="confLocation" placeholder="${type === 'online' ? 'https://meet.google.com/...' : 'Address or landmark'}">
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button class="btn btn-primary" data-act="doConfirmSession" data-id="${id}">Confirm Session</button>
+        <button class="btn btn-ghost" data-act="closeModal">Cancel</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
@@ -583,6 +775,72 @@ document.addEventListener('click', async (e) => {
     else if (act === 'viewRequest') viewRequestModal(t.dataset.req);
     else if (act === 'viewClient') viewClientModal(t.dataset.client);
     else if (act === 'openExerciseLibrary') await exerciseLibraryModal();
+    else if (act === 'editWorkoutDay') {
+      const r = await api(`/api/t/plans/workout/${t.dataset.plan}`);
+      const day = r.days.find(d => d.id === t.dataset.day);
+      editWorkoutDayModal(t.dataset.plan, t.dataset.day, t.dataset.label, day ? day.items : []);
+    }
+    else if (act === 'wdMoveUp') { wdCapture(); const i = Number(t.dataset.i); [WD_STATE[i - 1], WD_STATE[i]] = [WD_STATE[i], WD_STATE[i - 1]]; renderEditWorkoutDay(); }
+    else if (act === 'wdMoveDown') { wdCapture(); const i = Number(t.dataset.i); [WD_STATE[i + 1], WD_STATE[i]] = [WD_STATE[i], WD_STATE[i + 1]]; renderEditWorkoutDay(); }
+    else if (act === 'wdRemove') { wdCapture(); WD_STATE.splice(Number(t.dataset.i), 1); renderEditWorkoutDay(); }
+    else if (act === 'wdAdd') { wdCapture(); WD_STATE.push(blankExercise()); renderEditWorkoutDay(); }
+    else if (act === 'wdCancel') await viewPlanModal(VP_KIND, VP_ID);
+    else if (act === 'wdSave') {
+      wdCapture();
+      if (WD_STATE.some(it => !String(it.exercise_name || '').trim())) return toast('Every exercise needs a name — remove any blank rows.');
+      await api(`/api/t/plans/workout/${WD_PLAN_ID}/days/${WD_DAY_ID}/items`, { method: 'POST', body: { items: WD_STATE } });
+      toast('Saved.');
+      await viewPlanModal(VP_KIND, VP_ID);
+    }
+    else if (act === 'requestSession') {
+      const date = document.getElementById('sessDate').value, time = document.getElementById('sessTime').value;
+      if (!date || !time) return toast('Pick a date and time.');
+      await api('/api/me/sessions', { method: 'POST', body: {
+        type: document.getElementById('sessType').value, date, time,
+        note: document.getElementById('sessNote').value
+      } });
+      toast('Session requested — your trainer will confirm it.');
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'submitReview') {
+      await api('/api/me/reviews', { method: 'POST', body: {
+        rating: Number(document.getElementById('revRating').value),
+        text: document.getElementById('revText').value
+      } });
+      toast('Review submitted — it will appear once your trainer approves it.');
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'confirmSession') confirmSessionModal(t.dataset.id, t.dataset.date, t.dataset.time, t.dataset.type);
+    else if (act === 'doConfirmSession') {
+      await api(`/api/t/sessions/${t.dataset.id}/respond`, { method: 'POST', body: {
+        status: 'CONFIRMED',
+        confirmed_date: document.getElementById('confDate').value,
+        confirmed_time: document.getElementById('confTime').value,
+        location_or_link: document.getElementById('confLocation').value
+      } });
+      toast('Session confirmed.');
+      document.getElementById('modalRoot').innerHTML = '';
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'declineSession') {
+      await api(`/api/t/sessions/${t.dataset.id}/respond`, { method: 'POST', body: { status: 'DECLINED' } });
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'completeSession') {
+      await api(`/api/t/sessions/${t.dataset.id}/respond`, { method: 'POST', body: { status: 'COMPLETED' } });
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'moderateReview') {
+      await api(`/api/t/reviews/${t.dataset.id}/moderate`, { method: 'POST', body: { status: t.dataset.status } });
+      STATE = await api('/api/state'); render();
+    }
+    else if (act === 'duplicatePlan') {
+      const sel = document.getElementById('dupClient');
+      const clientId = sel ? sel.value : '';
+      const r = await api(`/api/t/plans/workout/${t.dataset.id}/duplicate`, { method: 'POST', body: clientId ? { client_id: clientId } : {} });
+      toast(clientId ? 'Duplicated and assigned to the client.' : 'Duplicated.');
+      if (clientId) { STATE = await api('/api/state'); render(); }
+    }
   } catch (err) { toast(err.message || 'Something went wrong.'); }
 });
 document.addEventListener('change', async (e) => {
