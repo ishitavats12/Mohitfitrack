@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS subscription_requests(
   status TEXT NOT NULL DEFAULT 'PENDING', client_id TEXT, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workout_plans(
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1,
+  client_id TEXT, source_template_id TEXT, created_at INTEGER, updated_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS workout_days(
   id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, day_index INTEGER NOT NULL, label TEXT NOT NULL
@@ -53,7 +54,25 @@ CREATE TABLE IF NOT EXISTS workout_days(
 CREATE TABLE IF NOT EXISTS workout_items(
   id TEXT PRIMARY KEY, day_id TEXT NOT NULL, sort INTEGER DEFAULT 0,
   exercise_name TEXT NOT NULL, target TEXT, sets INTEGER, reps TEXT,
-  rest_seconds INTEGER, instructions TEXT, image_url TEXT
+  rest_seconds INTEGER, instructions TEXT, image_url TEXT,
+  exercise_id TEXT, form_control TEXT, video_url TEXT
+);
+-- Searchable exercise library (section 10 of the platform spec): a catalog
+-- of exercises trainers can reuse across workouts, independent of any one
+-- workout_item instance (which can still carry its own overrides).
+CREATE TABLE IF NOT EXISTS exercises(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT, target TEXT,
+  equipment TEXT, difficulty TEXT, instructions TEXT, form_tips TEXT,
+  common_mistakes TEXT, image_url TEXT, video_url TEXT, trainer_notes TEXT,
+  created_at INTEGER
+);
+-- Completion history is stored as a snapshot (exercise name/sets/reps at
+-- the time it was done) rather than a bare FK to workout_items, so that
+-- editing or replacing an exercise later never rewrites past history.
+CREATE TABLE IF NOT EXISTS workout_completions(
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, plan_id TEXT NOT NULL,
+  day_id TEXT NOT NULL, item_id TEXT, exercise_name TEXT NOT NULL,
+  sets INTEGER, reps TEXT, date TEXT NOT NULL, completed_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS diet_plans(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, is_template INTEGER NOT NULL DEFAULT 1
@@ -114,6 +133,13 @@ ensureColumn('meals', 'calories', 'INTEGER');
 ensureColumn('meals', 'protein_g', 'INTEGER');
 ensureColumn('meals', 'carbs_g', 'INTEGER');
 ensureColumn('meals', 'fat_g', 'INTEGER');
+ensureColumn('workout_plans', 'client_id', 'TEXT');
+ensureColumn('workout_plans', 'source_template_id', 'TEXT');
+ensureColumn('workout_plans', 'created_at', 'INTEGER');
+ensureColumn('workout_plans', 'updated_at', 'INTEGER');
+ensureColumn('workout_items', 'exercise_id', 'TEXT');
+ensureColumn('workout_items', 'form_control', 'TEXT');
+ensureColumn('workout_items', 'video_url', 'TEXT');
 
 function nid() { return crypto.randomBytes(9).toString('base64url'); }
 function now() { return Date.now(); }
