@@ -33,24 +33,83 @@ function render() {
   return renderClient();
 }
 
+// Decorative macro-ring SVG for the hero — illustrates the real
+// calorie/macro-target feature. Static demo numbers, not live data.
+function macroRingSvg() {
+  const r = 70, c = 2 * Math.PI * r;
+  // protein 30% / carbs 45% / fat 25%, stacked as stroke-dasharray arcs
+  const protein = c * 0.30, carbs = c * 0.45, fat = c * 0.25;
+  return `
+  <svg width="220" height="220" viewBox="0 0 220 220" role="img" aria-label="Sample daily macro split">
+    <circle cx="110" cy="110" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="18"/>
+    <circle cx="110" cy="110" r="${r}" fill="none" stroke="#E2922A" stroke-width="18"
+      stroke-dasharray="${protein} ${c - protein}" stroke-linecap="round"
+      transform="rotate(-90 110 110)"/>
+    <circle cx="110" cy="110" r="${r}" fill="none" stroke="#7FA887" stroke-width="18"
+      stroke-dasharray="${carbs} ${c - carbs}" stroke-dashoffset="${-protein}" stroke-linecap="round"
+      transform="rotate(-90 110 110)"/>
+    <circle cx="110" cy="110" r="${r}" fill="none" stroke="#D9D4C4" stroke-width="18"
+      stroke-dasharray="${fat} ${c - fat}" stroke-dashoffset="${-(protein + carbs)}" stroke-linecap="round"
+      transform="rotate(-90 110 110)"/>
+    <text x="110" y="104" text-anchor="middle" font-family="Oswald,sans-serif" font-size="30" font-weight="600" fill="#F6F2E7">1,840</text>
+    <text x="110" y="126" text-anchor="middle" font-family="Work Sans,sans-serif" font-size="12" fill="#B9B29E">kcal / day</text>
+  </svg>`;
+}
+
+const FEATURE_ICONS = {
+  thali: '<path d="M21 12a9 9 0 11-9-9" stroke-width="1.6" stroke-linecap="round"/><path d="M12 3v9l6 3" stroke-width="1.6" stroke-linecap="round"/>',
+  target: '<circle cx="12" cy="12" r="8" stroke-width="1.6"/><circle cx="12" cy="12" r="4" stroke-width="1.6"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4V5z" stroke-width="1.6" stroke-linejoin="round"/>',
+  rupee: '<path d="M6 4h10M6 9h10M6 4c4 0 6 1.6 6 4s-2 4-6 4h-1l8 7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+};
+
+function featureCard(iconKey, title, body) {
+  return `<div class="card feature">
+    <div class="icon"><svg viewBox="0 0 24 24">${FEATURE_ICONS[iconKey]}</svg></div>
+    <div><h3>${title}</h3><p>${body}</p></div>
+  </div>`;
+}
+
 function renderPublic() {
+  const plans = PUB.plans || [];
+  const popularId = plans.length > 1 ? plans[1].id : (plans[0] ? plans[0].id : null);
   el.innerHTML = `
-  <nav><span class="brand">MOHITFITRACK</span>
+  <nav><span class="brand"><span class="dot"></span>MOHITFITRACK</span>
     <span><button class="btn btn-ghost" data-act="showLogin">Client / Trainer Login</button></span>
   </nav>
   <div class="hero">
-    <h1>MOHITFITRACK</h1>
-    <p>Your Workout. Your Diet. Your Transformation.</p>
-    <div style="margin-top:20px">
-      <button class="btn btn-primary" data-act="scrollPlans">See Plans</button>
-      <button class="btn btn-outline" data-act="scrollBmi">Check my BMI</button>
+    <div class="hero-inner">
+      <div>
+        <h1>Train like it's <span class="accent">built for you</span>.</h1>
+        <p class="lead">A plan that starts from your numbers and your kitchen — real calorie and macro targets, and a diet built from Indian food you'll actually cook, not a generic template.</p>
+        <div class="hero-ctas">
+          <button class="btn btn-primary" data-act="scrollPlans">See Plans</button>
+          <button class="btn btn-outline" data-act="scrollBmi">Check my BMI</button>
+        </div>
+      </div>
+      <div class="hero-visual">
+        ${macroRingSvg()}
+        <span class="cap">Sample output — your targets are calculated from your own height, weight, activity level and goal.</span>
+      </div>
+    </div>
+  </div>
+  <div class="section container">
+    <h2>Why train here</h2>
+    <p class="sub">Every plan is generated for the person, not copy-pasted from a template.</p>
+    <div class="grid">
+      ${featureCard('thali', 'Indian food, not a template', 'Breakfast, lunch and dinner built from North and South Indian, Punjabi, Gujarati and Bengali dishes you recognise — matched to your diet type and what you dislike.')}
+      ${featureCard('target', 'Real calorie & macro targets', 'Your plan starts from your height, weight, activity level and goal, using a standard metabolic formula — not a one-size-fits-all number.')}
+      ${featureCard('chat', 'Coaching over WhatsApp', 'Questions, check-ins and form corrections happen where you already are, not buried in an app you forget to open.')}
+      ${featureCard('rupee', 'Simple UPI payment', 'Pay by UPI, submit your details, and your trainer activates your plan directly — no payment gateway, no hidden fees.')}
     </div>
   </div>
   <div class="section container" id="plans">
     <h2>Membership Plans</h2>
+    <p class="sub">Pick a plan and build yours — the assessment takes about two minutes.</p>
     <div class="grid">
-      ${PUB.plans.map(p => `
+      ${plans.map(p => `
         <div class="card">
+          ${p.id === popularId ? '<span class="plan-badge">Most Popular</span><br>' : ''}
           <h3>${p.name}</h3>
           <p style="color:var(--mist)">${p.description || ''}</p>
           ${p.options.map(o => `<div class="plan-price">₹${o.price} <span style="font-size:13px;color:var(--mist)">/ ${o.duration_label}</span></div>`).join('')}
@@ -60,6 +119,7 @@ function renderPublic() {
   </div>
   <div class="section container" id="bmi">
     <h2>BMI Calculator</h2>
+    <p class="sub">A quick starting point — your real targets come from the full assessment above.</p>
     <div class="card" style="max-width:420px">
       <div class="row">
         <div><label>Height (cm)</label><input id="bmiH" type="number" placeholder="170"></div>
@@ -69,12 +129,23 @@ function renderPublic() {
       <div id="bmiResult" style="margin-top:12px"></div>
     </div>
   </div>
+  <div class="section container">
+    <h2>About your trainer</h2>
+    <div class="about">
+      <div class="avatar">M</div>
+      <div>
+        <h3 style="font-size:19px;margin-bottom:2px">Mohit</h3>
+        <p>Mohit coaches everyday clients — not just athletes — through fat loss, muscle gain and general fitness, with a focus on plans people can actually stick to in day-to-day Indian life. Diet plans are built around familiar regional food rather than asking clients to switch to foods they don't eat, and progress is tracked and adjusted through regular check-ins rather than handed over once and forgotten.</p>
+      </div>
+    </div>
+  </div>
   <div class="section container" id="testimonials">
     <h2>What clients say</h2>
     <div class="grid">
-      ${(PUB.testimonials || []).map(t => `<div class="card">"${t.text}"<br><b>— ${t.name}</b></div>`).join('') || '<p style="color:var(--mist)">No testimonials yet.</p>'}
+      ${(PUB.testimonials || []).map(t => `<div class="card">"${t.text}"<br><b>— ${t.name}</b></div>`).join('') || '<p style="color:var(--mist)">No testimonials yet — be among the first to build a plan.</p>'}
     </div>
   </div>
+  <footer class="site-footer">MOHITFITRACK · Personalized coaching, built around you</footer>
   <div id="modalRoot"></div>
   `;
 }
@@ -248,8 +319,8 @@ function renderTodayWorkout(workout) {
   if (!workout || !workout.length) return `<p style="color:var(--mist)">No workout plan assigned yet.</p>`;
   const day = workout[dayIndexToday() % workout.length];
   return `<div class="card"><b>${day.label}</b>
-    <table><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
-    ${day.items.map(i => `<tr><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds}s</td></tr>`).join('')}
+    <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
+    ${day.items.map(i => `<tr><td>${i.image_url ? `<img src="${i.image_url}" style="width:32px;height:32px;object-fit:cover;border-radius:6px">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds}s</td></tr>`).join('')}
     </table></div>`;
 }
 function mealMacros(m) {
@@ -321,6 +392,7 @@ function renderTrainer() {
           <button class="btn btn-ghost" data-act="viewPlan" data-kind="workout" data-id="${w.id}">View</button>
         </div>`).join('') || '<p style="color:var(--mist)">No workout plans yet.</p>'}
     </div>
+    <div style="margin-top:14px"><button class="btn btn-ghost" data-act="openExerciseLibrary">Exercise Library — upload photos</button></div>
 
     <h2 style="margin-top:28px">Diet Plans</h2>
     <div class="grid">
@@ -406,8 +478,8 @@ async function viewPlanModal(kind, id) {
       ${r.days.map(d => kind === 'workout' ? `
         <div style="margin-top:16px">
           <b>${d.label}</b>
-          <table><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
-          ${d.items.map(i => `<tr><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--mist)">No exercises added.</td></tr>'}
+          <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
+          ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${i.image_url}" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
           </table>
         </div>` : `
         <div style="margin-top:16px">
@@ -417,6 +489,57 @@ async function viewPlanModal(kind, id) {
           ${d.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--mist)">No meals added.</td></tr>'}
           </table>
         </div>`).join('') || '<p style="color:var(--mist);margin-top:12px">This plan has no days set up yet.</p>'}
+      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
+}
+
+// ---------- Exercise library: upload a photo per exercise ----------
+// Resized client-side to a small JPEG (max 480px, quality ~0.72) before
+// sending as a data: URL, so each photo stays well under the server's
+// 400KB cap and the SQLite row stays small.
+function resizeImageForUpload(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read_failed'));
+    reader.onload = () => {
+      img.onerror = () => reject(new Error('image_decode_failed'));
+      img.onload = () => {
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function exerciseLibraryModal() {
+  const r = await api('/api/t/exercises');
+  const exercises = r.exercises;
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:720px;width:94%;max-height:85vh;overflow:auto">
+      <h3>Exercise Library</h3>
+      <p style="color:var(--mist);font-size:13px;margin-top:-6px">Upload a photo for any exercise — it appears everywhere that exercise is used across all plans.</p>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+        ${exercises.map(ex => `
+          <div class="card" style="padding:12px">
+            ${ex.image_url ? `<img src="${ex.image_url}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;margin-bottom:8px">` : `<div style="width:100%;aspect-ratio:1;border-radius:8px;background:var(--border);display:flex;align-items:center;justify-content:center;color:var(--mist);font-size:12px;margin-bottom:8px">No photo</div>`}
+            <b style="font-size:13.5px">${ex.name}</b>
+            <p style="font-size:12px;color:var(--mist);margin:2px 0 8px">${ex.target || ''}</p>
+            <label class="btn btn-ghost" style="font-size:12px;padding:8px 12px;display:inline-block;cursor:pointer">
+              ${ex.image_url ? 'Replace photo' : 'Upload photo'}
+              <input type="file" accept="image/*" data-act="uploadExercisePhoto" data-ex="${ex.id}" style="display:none">
+            </label>
+          </div>`).join('')}
+      </div>
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
     </div>
   </div>`;
@@ -459,6 +582,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'viewPlan') await viewPlanModal(t.dataset.kind, t.dataset.id);
     else if (act === 'viewRequest') viewRequestModal(t.dataset.req);
     else if (act === 'viewClient') viewClientModal(t.dataset.client);
+    else if (act === 'openExerciseLibrary') await exerciseLibraryModal();
   } catch (err) { toast(err.message || 'Something went wrong.'); }
 });
 document.addEventListener('change', async (e) => {
@@ -472,6 +596,13 @@ document.addEventListener('change', async (e) => {
     if (t.dataset.act === 'assign' && t.value) {
       await api(`/api/t/clients/${t.dataset.client}/assign`, { method: 'POST', body: { [t.dataset.kind]: t.value } });
       toast('Assigned.');
+    }
+    if (t.dataset.act === 'uploadExercisePhoto' && t.files && t.files[0]) {
+      toast('Uploading photo…');
+      const dataUrl = await resizeImageForUpload(t.files[0]);
+      await api(`/api/t/exercises/${t.dataset.ex}/photo`, { method: 'POST', body: { image: dataUrl } });
+      toast('Photo uploaded.');
+      await exerciseLibraryModal();
     }
   } catch (err) { toast(err.message || 'Something went wrong.'); }
 });
