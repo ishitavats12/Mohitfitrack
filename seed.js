@@ -1,5 +1,77 @@
 'use strict';
-const { nid, run, q, q1, kvGet, kvSet } = require('./db');
+const { nid, run, q, q1, kvGet, kvSet, now } = require('./db');
+const { LEVELS, DAY_LABELS } = require('./workouts');
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// Writes the 6 real training days + Sunday rest day for one level onto an
+// existing (already-inserted) workout_plans row, from workouts.js's
+// extracted PDF content. Used both for first-time seeding and for
+// repairing a plan that still has the old placeholder content.
+function writeWorkoutDays(planId, levelName) {
+  const level = LEVELS[levelName];
+  level.days.forEach((exercises, i) => {
+    const did = nid();
+    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', did, planId, i, `${WEEKDAYS[i]} — ${DAY_LABELS[i]}`);
+    exercises.forEach((exItem, j) => {
+      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control)
+           VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        nid(), did, j, exItem.name, exItem.target, level.sets, level.reps, level.rest_seconds, exItem.how, exItem.form);
+    });
+  });
+  run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', nid(), planId, 6, 'Sunday — Rest Day');
+}
+
+// Populate the reusable exercise library (section 10 of the platform
+// spec) from the same real PDF content, de-duplicated by exercise name.
+function seedExerciseLibrary() {
+  if (kvGet('exercise_library_seeded_v2', false)) return;
+  // v2: rebuild from scratch so a name correction (e.g. removing the
+  // temporary "(FLAG: ...)" suffixes used while Mohit reviewed the two
+  // duplicate exercises) is reflected, without creating duplicate rows
+  // alongside the old-named ones.
+  run('DELETE FROM exercises');
+  const seen = new Set();
+  for (const levelName of Object.keys(LEVELS)) {
+    for (const dayExercises of LEVELS[levelName].days) {
+      for (const exItem of dayExercises) {
+        const key = exItem.name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        run(`INSERT INTO exercises(id,name,target,instructions,form_tips,created_at) VALUES(?,?,?,?,?,?)`,
+          nid(), exItem.name, exItem.target, exItem.how, exItem.form, now());
+      }
+    }
+  }
+  kvSet('exercise_library_seeded_v2', true);
+  console.log('[seed] loaded exercise library from real workout PDFs');
+}
+
+// One-time repair: earlier builds seeded generic placeholder exercises
+// ("Push-ups", "Bench Press"... with "Maintain controlled form and full
+// range of motion." for every single exercise) instead of Mohit's real
+// PDF content. This replaces that placeholder content in place — same
+// plan id, so any client already assigned to it keeps pointing at the
+// same plan, now carrying the real exercises.
+function migrateRealWorkoutContent() {
+  // v2: also covers the follow-up correction that removed the temporary
+  // "(FLAG: ...)" suffix from the two confirmed-duplicate exercise names
+  // (Mohit decided to keep the duplicates as the source PDF has them).
+  if (kvGet('real_workout_content_migrated_v2', false)) return;
+  for (const name of Object.keys(LEVELS)) {
+    const plan = q1('SELECT * FROM workout_plans WHERE is_template=1 AND name=?', name);
+    if (!plan) continue;
+    const days = q('SELECT * FROM workout_days WHERE plan_id=?', plan.id);
+    for (const d of days) {
+      run('DELETE FROM workout_items WHERE day_id=?', d.id);
+      run('DELETE FROM workout_days WHERE id=?', d.id);
+    }
+    writeWorkoutDays(plan.id, name);
+    run('UPDATE workout_plans SET updated_at=? WHERE id=?', now(), plan.id);
+  }
+  kvSet('real_workout_content_migrated_v2', true);
+  console.log('[seed] replaced placeholder workout content with real PDF content');
+}
 
 function seedIfEmpty() {
   const done = kvGet('seeded', false);
@@ -21,49 +93,12 @@ function seedIfEmpty() {
     }
   }
 
-  // Workout templates: Basic / Intermediate / Advanced, 6 days each
-  const workoutTemplates = {
-    Basic: [
-      ['Chest & Triceps', ['Push-ups', 'Bench Press', 'Tricep Dips', 'Cable Pushdown']],
-      ['Back & Biceps', ['Pull-ups', 'Lat Pulldown', 'Barbell Curl', 'Seated Row']],
-      ['Legs', ['Squats', 'Lunges', 'Leg Press', 'Calf Raise']],
-      ['Shoulders', ['Shoulder Press', 'Lateral Raise', 'Front Raise', 'Shrugs']],
-      ['Core & Cardio', ['Plank', 'Crunches', 'Mountain Climbers', 'Treadmill 15 min']],
-      ['Full Body', ['Deadlift', 'Push-ups', 'Squats', 'Plank']]
-    ],
-    Intermediate: [
-      ['Chest & Triceps', ['Barbell Bench Press', 'Incline Dumbbell Press', 'Dips', 'Skull Crushers', 'Cable Fly']],
-      ['Back & Biceps', ['Deadlift', 'Barbell Row', 'Lat Pulldown', 'Barbell Curl', 'Hammer Curl']],
-      ['Legs', ['Barbell Squat', 'Romanian Deadlift', 'Leg Press', 'Walking Lunges', 'Calf Raise']],
-      ['Shoulders', ['Overhead Press', 'Arnold Press', 'Lateral Raise', 'Rear Delt Fly', 'Shrugs']],
-      ['Core & Cardio', ['Hanging Leg Raise', 'Cable Crunch', 'Russian Twist', 'Plank', 'HIIT 20 min']],
-      ['Full Body / Power', ['Power Clean', 'Front Squat', 'Push Press', 'Pull-ups', 'Farmer Carry']]
-    ],
-    Advanced: [
-      ['Chest & Triceps', ['Barbell Bench Press', 'Incline Barbell Press', 'Weighted Dips', 'Close-Grip Bench', 'Cable Fly', 'Overhead Tricep Ext']],
-      ['Back & Biceps', ['Weighted Pull-ups', 'Deadlift', 'T-Bar Row', 'Barbell Curl', 'Preacher Curl', 'Face Pulls']],
-      ['Legs', ['Back Squat', 'Front Squat', 'Romanian Deadlift', 'Bulgarian Split Squat', 'Leg Extension', 'Calf Raise']],
-      ['Shoulders', ['Standing Barbell Press', 'Arnold Press', 'Cable Lateral Raise', 'Rear Delt Fly', 'Upright Row', 'Shrugs']],
-      ['Core & Cardio', ['Weighted Plank', 'Hanging Leg Raise', 'Ab Wheel Rollout', 'Cable Woodchopper', 'Sprints', 'HIIT 25 min']],
-      ['Full Body / Power', ['Clean & Jerk', 'Snatch', 'Front Squat', 'Weighted Pull-ups', 'Push Press', 'Sled Push']]
-    ]
-  };
-
-  const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  for (const [name, days] of Object.entries(workoutTemplates)) {
+  // Workout templates: Basic / Intermediate / Advanced, 6 days each — real
+  // content extracted from Mohit's own source PDFs (see workouts.js).
+  for (const name of Object.keys(LEVELS)) {
     const wid = nid();
-    run('INSERT INTO workout_plans(id,name,is_template) VALUES(?,?,1)', wid, name);
-    days.forEach(([label, exercises], i) => {
-      const did = nid();
-      run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', did, wid, i, `${WEEKDAYS[i]} — ${label}`);
-      exercises.forEach((ex, j) => {
-        run('INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions) VALUES(?,?,?,?,?,?,?,?,?)',
-          nid(), did, j, ex, 'Muscle group focus', 4, '10-12', 60, 'Maintain controlled form and full range of motion.');
-      });
-    });
-    // 7th day: Sunday rest day
-    const restId = nid();
-    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', restId, wid, 6, 'Sunday — Rest Day');
+    run('INSERT INTO workout_plans(id,name,is_template,created_at,updated_at) VALUES(?,?,1,?,?)', wid, name, now(), now());
+    writeWorkoutDays(wid, name);
   }
 
   // Diet templates: Vegetarian / Eggetarian / Non-vegetarian, 7 days
@@ -116,4 +151,4 @@ function migrateWorkoutDayLabels() {
   console.log('[seed] migrated workout day labels to weekday + focus');
 }
 
-module.exports = { seedIfEmpty, migrateWorkoutDayLabels };
+module.exports = { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary };
