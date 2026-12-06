@@ -93,6 +93,26 @@ CREATE TABLE IF NOT EXISTS bmi_records(
 CREATE TABLE IF NOT EXISTS settings(
   k TEXT PRIMARY KEY, v TEXT NOT NULL
 );
+-- One-on-one coaching sessions (online or in-person), booked by the
+-- client and confirmed by the trainer — separate from the weekly
+-- workout/diet plans.
+CREATE TABLE IF NOT EXISTS coaching_sessions(
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, type TEXT NOT NULL,
+  requested_date TEXT NOT NULL, requested_time TEXT NOT NULL, duration_minutes INTEGER DEFAULT 45,
+  status TEXT NOT NULL DEFAULT 'REQUESTED',
+  confirmed_date TEXT, confirmed_time TEXT, location_or_link TEXT,
+  client_note TEXT, trainer_note TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER
+);
+-- Genuine client reviews only — written by a real logged-in client about
+-- their own experience, held as PENDING until the trainer moderates it.
+-- Nothing here is ever seeded or fabricated.
+CREATE TABLE IF NOT EXISTS reviews(
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, rating INTEGER NOT NULL,
+  text TEXT, goal TEXT, coaching_experience TEXT, display_name TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  created_at INTEGER NOT NULL, updated_at INTEGER
+);
 `);
 
 // Migrations: add columns introduced after the initial deploy, without
