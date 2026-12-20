@@ -4,14 +4,14 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
-const { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary } = require('./seed');
+const { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary, migrateExercisePhotos } = require('./seed');
 const { sendWhatsApp, waLink } = require('./notify');
 const { calcTargets, generateDietPlan } = require('./nutrition');
 
 seedIfEmpty();
 migrateWorkoutDayLabels();
 migrateRealWorkoutContent();
-seedExerciseLibrary();
+seedExerciseLibrary(); migrateExercisePhotos();
 
 const PORT = process.env.PORT || 10000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
@@ -154,6 +154,7 @@ function publicState() {
     reviews: approved,
     overallRating,
     reviewCount: approved.length,
+    siteImages: q('SELECT id, slot, caption FROM site_images ORDER BY sort, created_at'),
     trainerWhatsapp: kvGet('trainer_whatsapp', '919915883984')
   };
 }
@@ -411,12 +412,55 @@ route('POST', '/api/t/requests/:id/activate', 'trainer', async (req, res, ctx, p
   json(res, 200, { ok: true, mobile: user.mobile, tempPassword });
 });
 
+// Copy a plan so a client always owns an independent version: editing it never
+// touches the master template, and other clients still get the original.
+function copyWorkoutPlan(src, clientId, name) {
+  const newId = nid();
+  run('INSERT INTO workout_plans(id,name,is_template,client_id,source_template_id,created_at,updated_at) VALUES(?,?,0,?,?,?,?)',
+    newId, name || `${src.name} — Copy`, clientId || null, src.is_template ? src.id : src.source_template_id, now(), now());
+  for (const d of q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', src.id)) {
+    const newDayId = nid();
+    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', newDayId, newId, d.day_index, d.label);
+    for (const it of q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id)) {
+      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        nid(), newDayId, it.sort, it.exercise_name, it.target, it.sets, it.reps, it.rest_seconds, it.instructions, it.form_control, it.image_url);
+    }
+  }
+  return newId;
+}
+function copyDietPlan(src, clientId, name) {
+  const newId = nid();
+  run('INSERT INTO diet_plans(id,name,is_template,client_id,source_template_id) VALUES(?,?,0,?,?)',
+    newId, name || `${src.name} — Copy`, clientId || null, src.is_template ? src.id : src.source_template_id);
+  for (const d of q('SELECT * FROM diet_days WHERE plan_id=? ORDER BY day_index', src.id)) {
+    const newDayId = nid();
+    run(`INSERT INTO diet_days(id,plan_id,day_index,label,guideline,calories_target,protein_target,carbs_target,fat_target)
+         VALUES(?,?,?,?,?,?,?,?,?)`, newDayId, newId, d.day_index, d.label, d.guideline, d.calories_target, d.protein_target, d.carbs_target, d.fat_target);
+    for (const m of q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id)) {
+      run(`INSERT INTO meals(id,day_id,sort,meal_name,items_text,note,calories,protein_g,carbs_g,fat_g,image_url)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`, nid(), newDayId, m.sort, m.meal_name, m.items_text, m.note, m.calories, m.protein_g, m.carbs_g, m.fat_g, m.image_url);
+    }
+  }
+  return newId;
+}
+
 route('POST', '/api/t/clients/:id/assign', 'trainer', async (req, res, ctx, params) => {
   const b = await readBody(req, 500);
   const sets = [];
   const vals = [];
-  if (b.workout_plan_id) { sets.push('workout_plan_id=?'); vals.push(b.workout_plan_id); }
-  if (b.diet_plan_id) { sets.push('diet_plan_id=?'); vals.push(b.diet_plan_id); }
+  const cl = q1('SELECT * FROM clients WHERE id=?', params.id);
+  if (!cl) return json(res, 404, { error: 'not_found' });
+  if (b.workout_plan_id) {
+    const p = q1('SELECT * FROM workout_plans WHERE id=?', b.workout_plan_id);
+    if (!p) return json(res, 404, { error: 'not_found' });
+    sets.push('workout_plan_id=?'); vals.push(p.is_template ? copyWorkoutPlan(p, cl.id, `${p.name} — ${cl.id.slice(0, 4)}`) : p.id);
+  }
+  if (b.diet_plan_id) {
+    const p = q1('SELECT * FROM diet_plans WHERE id=?', b.diet_plan_id);
+    if (!p) return json(res, 404, { error: 'not_found' });
+    sets.push('diet_plan_id=?'); vals.push(p.is_template ? copyDietPlan(p, cl.id, `${p.name} — ${cl.id.slice(0, 4)}`) : p.id);
+  }
   if (!sets.length) return json(res, 400, { error: 'nothing_to_assign' });
   vals.push(params.id);
   run(`UPDATE clients SET ${sets.join(',')} WHERE id=?`, ...vals);
@@ -446,8 +490,9 @@ route('GET', '/api/t/plans/workout/:id', 'trainer', (req, res, ctx, params) => {
 route('POST', '/api/t/plans/workout/:planId/days/:dayId/items', 'trainer', async (req, res, ctx, params) => {
   const day = q1('SELECT * FROM workout_days WHERE id=? AND plan_id=?', params.dayId, params.planId);
   if (!day) return json(res, 404, { error: 'not_found' });
-  const b = await readBody(req, 100_000);
+  const b = await readBody(req, 6_000_000);
   const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
+  const okImg = v => (typeof v === 'string' && (/^\/ex\/[a-z0-9-]+\.jpg$/.test(v) || (/^data:image\/(jpeg|png|webp);base64,/.test(v) && v.length <= 400_000))) ? v : null;
   for (const it of items) {
     if (!it || !String(it.exercise_name || '').trim()) return json(res, 400, { error: 'exercise_name_required' });
   }
@@ -459,7 +504,7 @@ route('POST', '/api/t/plans/workout/:planId/days/:dayId/items', 'trainer', async
       String(it.exercise_name).slice(0, 120), String(it.target || '').slice(0, 200),
       Number(it.sets) || null, String(it.reps || '').slice(0, 30), Number(it.rest_seconds) || null,
       String(it.instructions || '').slice(0, 600), String(it.form_control || '').slice(0, 400),
-      it.image_url || null);
+      okImg(it.image_url));
   });
   run('UPDATE workout_plans SET updated_at=? WHERE id=?', now(), params.planId);
   json(res, 200, { ok: true });
@@ -472,21 +517,7 @@ route('POST', '/api/t/plans/workout/:id/duplicate', 'trainer', async (req, res, 
   const src = q1('SELECT * FROM workout_plans WHERE id=?', params.id);
   if (!src) return json(res, 404, { error: 'not_found' });
   const b = await readBody(req, 2_000);
-  const newId = nid();
-  const name = String(b.name || `${src.name} — Copy`).slice(0, 120);
-  run('INSERT INTO workout_plans(id,name,is_template,client_id,source_template_id,created_at,updated_at) VALUES(?,?,0,?,?,?,?)',
-    newId, name, b.client_id || null, src.id, now(), now());
-  const days = q('SELECT * FROM workout_days WHERE plan_id=? ORDER BY day_index', src.id);
-  for (const d of days) {
-    const newDayId = nid();
-    run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', newDayId, newId, d.day_index, d.label);
-    const items = q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id);
-    for (const it of items) {
-      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-        nid(), newDayId, it.sort, it.exercise_name, it.target, it.sets, it.reps, it.rest_seconds, it.instructions, it.form_control, it.image_url);
-    }
-  }
+  const newId = copyWorkoutPlan(src, b.client_id, b.name ? String(b.name).slice(0, 120) : null);
   if (b.client_id) run('UPDATE clients SET workout_plan_id=? WHERE id=?', newId, b.client_id);
   json(res, 200, { id: newId });
 });
@@ -497,6 +528,61 @@ route('GET', '/api/t/plans/diet/:id', 'trainer', (req, res, ctx, params) => {
   const days = q('SELECT * FROM diet_days WHERE plan_id=? ORDER BY day_index', plan.id);
   const full = days.map(d => ({ ...d, meals: q('SELECT * FROM meals WHERE day_id=? ORDER BY sort', d.id) }));
   json(res, 200, { plan, days: full });
+});
+
+route('POST', '/api/t/plans/diet/:id/duplicate', 'trainer', async (req, res, ctx, params) => {
+  const src = q1('SELECT * FROM diet_plans WHERE id=?', params.id);
+  if (!src) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 2_000);
+  const newId = copyDietPlan(src, b.client_id, b.name ? String(b.name).slice(0, 120) : null);
+  if (b.client_id) run('UPDATE clients SET diet_plan_id=? WHERE id=?', newId, b.client_id);
+  json(res, 200, { id: newId });
+});
+
+// Replace a diet day's meals in one save (the trainer edits the whole day in
+// the browser, then saves it as a unit). Each meal may carry its own photo.
+route('POST', '/api/t/plans/diet/:planId/days/:dayId/meals', 'trainer', async (req, res, ctx, params) => {
+  const day = q1('SELECT * FROM diet_days WHERE id=? AND plan_id=?', params.dayId, params.planId);
+  if (!day) return json(res, 404, { error: 'not_found' });
+  const b = await readBody(req, 2_500_000);
+  const meals = Array.isArray(b.meals) ? b.meals.slice(0, 10) : [];
+  const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Math.round(Number(v));
+  for (const m of meals) {
+    if (!m || !String(m.meal_name || '').trim() || !String(m.items_text || '').trim()) return json(res, 400, { error: 'meal_name_and_items_required' });
+    if (m.image_url && (!/^data:image\/(jpeg|png|webp);base64,/.test(m.image_url) || m.image_url.length > 250_000)) return json(res, 400, { error: 'bad_image' });
+  }
+  run('DELETE FROM meals WHERE day_id=?', day.id);
+  meals.forEach((m, i) => {
+    run(`INSERT INTO meals(id,day_id,sort,meal_name,items_text,note,calories,protein_g,carbs_g,fat_g,image_url)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      nid(), day.id, i, String(m.meal_name).slice(0, 80), String(m.items_text).slice(0, 600), String(m.note || '').slice(0, 300),
+      num(m.calories), num(m.protein_g), num(m.carbs_g), num(m.fat_g), m.image_url || null);
+  });
+  if (typeof b.guideline === 'string') run('UPDATE diet_days SET guideline=? WHERE id=?', b.guideline.slice(0, 400), day.id);
+  json(res, 200, { ok: true });
+});
+
+// ---------- homepage photos ----------
+route('POST', '/api/t/site-images', 'trainer', async (req, res) => {
+  const b = await readBody(req, 1_300_000);
+  const slot = b.slot;
+  if (!['hero', 'trainer', 'gallery'].includes(slot)) return json(res, 400, { error: 'bad_slot' });
+  const image = String(b.image || '');
+  if (!/^data:image\/(jpeg|png|webp);base64,/.test(image)) return json(res, 400, { error: 'bad_image' });
+  if (image.length > 900_000) return json(res, 400, { error: 'image_too_large' });
+  if (slot === 'gallery') {
+    if (q1("SELECT COUNT(*) AS n FROM site_images WHERE slot='gallery'").n >= 8) return json(res, 400, { error: 'gallery_full' });
+  } else {
+    run('DELETE FROM site_images WHERE slot=?', slot);
+  }
+  const id = nid();
+  run('INSERT INTO site_images(id,slot,image_url,caption,sort,created_at) VALUES(?,?,?,?,?,?)',
+    id, slot, image, String(b.caption || '').slice(0, 120), now(), now());
+  json(res, 200, { id });
+});
+route('POST', '/api/t/site-images/:id/delete', 'trainer', async (req, res, ctx, params) => {
+  run('DELETE FROM site_images WHERE id=?', params.id);
+  json(res, 200, { ok: true });
 });
 
 // ---------- exercise library (photos can be uploaded here now, content
@@ -528,7 +614,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png',
-  '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
+  '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon'
 };
 function serveStatic(req, res, urlPath) {
   let rel = urlPath === '/' ? '/index.html' : urlPath;
@@ -548,7 +634,9 @@ function serveStatic(req, res, urlPath) {
       res.writeHead(404); return res.end('Not found');
     }
     secHeaders(res);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
+    const hdr = { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' };
+    if (urlPath.startsWith('/ex/')) hdr['Cache-Control'] = 'public, max-age=2592000';
+    res.writeHead(200, hdr);
     res.end(data);
   });
 }
@@ -558,6 +646,17 @@ const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
     const urlPath = u.pathname;
+
+    const media = /^\/media\/site\/([A-Za-z0-9_-]+)$/.exec(urlPath);
+    if (media && req.method === 'GET') {
+      const row = q1('SELECT image_url FROM site_images WHERE id=?', media[1]);
+      const mm = row && /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(row.image_url);
+      if (!mm) { res.writeHead(404); return res.end('Not found'); }
+      const buf = Buffer.from(mm[2], 'base64');
+      res.writeHead(200, { 'Content-Type': mm[1], 'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(buf);
+    }
 
     if (urlPath.startsWith('/api/')) {
       const m = match(req.method, urlPath);
