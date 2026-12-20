@@ -3,7 +3,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { nid, now, q, q1, run, kvGet, kvSet } = require('./db');
+const { nid, now, q, q1, run, kvGet, kvSet, DATA_DIR } = require('./db');
 const { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary, migrateExercisePhotos } = require('./seed');
 const { sendWhatsApp, waLink } = require('./notify');
 const { calcTargets, generateDietPlan } = require('./nutrition');
@@ -81,7 +81,7 @@ function secHeaders(res) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'");
+    "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'");
 }
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -422,9 +422,9 @@ function copyWorkoutPlan(src, clientId, name) {
     const newDayId = nid();
     run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', newDayId, newId, d.day_index, d.label);
     for (const it of q('SELECT * FROM workout_items WHERE day_id=? ORDER BY sort', d.id)) {
-      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-        nid(), newDayId, it.sort, it.exercise_name, it.target, it.sets, it.reps, it.rest_seconds, it.instructions, it.form_control, it.image_url);
+      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url,video_url)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        nid(), newDayId, it.sort, it.exercise_name, it.target, it.sets, it.reps, it.rest_seconds, it.instructions, it.form_control, it.image_url, it.video_url);
     }
   }
   return newId;
@@ -492,19 +492,20 @@ route('POST', '/api/t/plans/workout/:planId/days/:dayId/items', 'trainer', async
   if (!day) return json(res, 404, { error: 'not_found' });
   const b = await readBody(req, 6_000_000);
   const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
+  const okVideo = v => (typeof v === 'string' && VIDEO_URL_RX.test(v) && videoFileExists(v)) ? v : null;
   const okImg = v => (typeof v === 'string' && (/^\/ex\/[a-z0-9-]+\.jpg$/.test(v) || (/^data:image\/(jpeg|png|webp);base64,/.test(v) && v.length <= 400_000))) ? v : null;
   for (const it of items) {
     if (!it || !String(it.exercise_name || '').trim()) return json(res, 400, { error: 'exercise_name_required' });
   }
   run('DELETE FROM workout_items WHERE day_id=?', day.id);
   items.forEach((it, i) => {
-    run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url,video_url)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
       nid(), day.id, i,
       String(it.exercise_name).slice(0, 120), String(it.target || '').slice(0, 200),
       Number(it.sets) || null, String(it.reps || '').slice(0, 30), Number(it.rest_seconds) || null,
       String(it.instructions || '').slice(0, 600), String(it.form_control || '').slice(0, 400),
-      okImg(it.image_url));
+      okImg(it.image_url), okVideo(it.video_url));
   });
   run('UPDATE workout_plans SET updated_at=? WHERE id=?', now(), params.planId);
   json(res, 200, { ok: true });
@@ -585,6 +586,61 @@ route('POST', '/api/t/site-images/:id/delete', 'trainer', async (req, res, ctx, 
   json(res, 200, { ok: true });
 });
 
+// ---------- exercise videos ----------
+// Videos are too big to keep inside SQLite, so they are stored as files next to
+// the database (DATA_DIR/videos) and streamed back with Range support so they
+// play and scrub properly on iPhone/iPad Safari.
+const VIDEO_DIR = path.join(DATA_DIR, 'videos');
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
+const VIDEO_URL_RX = /^\/media\/video\/[A-Za-z0-9_-]+\.(mp4|mov|webm)$/;
+const VIDEO_MAX = 40 * 1024 * 1024;
+const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
+const VIDEO_MIME = { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+function videoFileExists(url) { return fs.existsSync(path.join(VIDEO_DIR, path.basename(url))); }
+function dropVideoIfUnused(url) {
+  if (!url || !VIDEO_URL_RX.test(url)) return;
+  const used = q1('SELECT (SELECT COUNT(*) FROM workout_items WHERE video_url=?) + (SELECT COUNT(*) FROM exercises WHERE video_url=?) AS n', url, url).n;
+  if (!used) fs.unlink(path.join(VIDEO_DIR, path.basename(url)), () => {});
+}
+route('POST', '/api/t/videos', 'trainer', (req, res) => {
+  const ext = VIDEO_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()];
+  if (!ext) return json(res, 400, { error: 'bad_video_type' });
+  const len = Number(req.headers['content-length'] || 0);
+  if (len > VIDEO_MAX) return json(res, 413, { error: 'video_too_large' });
+  const file = nid().replace(/[^A-Za-z0-9_-]/g, 'x') + '.' + ext;
+  const full = path.join(VIDEO_DIR, file);
+  const out = fs.createWriteStream(full);
+  let size = 0, head = null, failed = false;
+  const fail = (code, err) => { if (failed) return; failed = true; out.destroy(); fs.unlink(full, () => {}); req.unpipe(); json(res, code, { error: err }); };
+  req.on('data', c => {
+    if (failed) return;
+    size += c.length;
+    if (!head) head = c;
+    if (size > VIDEO_MAX) return fail(413, 'video_too_large');
+  });
+  req.on('error', () => fail(400, 'upload_failed'));
+  req.pipe(out);
+  out.on('finish', () => {
+    if (failed) return;
+    const h = head || Buffer.alloc(0);
+    const okMagic = ext === 'webm' ? (h[0] === 0x1a && h[1] === 0x45 && h[2] === 0xdf && h[3] === 0xa3) : h.slice(4, 8).toString('latin1') === 'ftyp';
+    if (!size || !okMagic) { fs.unlink(full, () => {}); return json(res, 400, { error: 'not_a_video' }); }
+    json(res, 200, { url: '/media/video/' + file });
+  });
+});
+route('POST', '/api/t/exercises/:id/video', 'trainer', async (req, res, ctx, params) => {
+  const b = await readBody(req, 2_000);
+  const exRow = q1('SELECT * FROM exercises WHERE id=?', params.id);
+  if (!exRow) return json(res, 404, { error: 'not_found' });
+  const url = b.video_url ? String(b.video_url) : null;
+  if (url && (!VIDEO_URL_RX.test(url) || !videoFileExists(url))) return json(res, 400, { error: 'bad_video' });
+  const old = exRow.video_url;
+  run('UPDATE exercises SET video_url=? WHERE id=?', url, exRow.id);
+  run('UPDATE workout_items SET video_url=? WHERE exercise_name=?', url, exRow.name);
+  if (old && old !== url) dropVideoIfUnused(old);
+  json(res, 200, { ok: true });
+});
+
 // ---------- exercise library (photos can be uploaded here now, content
 // built in; the full create/edit workout builder is still to come) ----------
 route('GET', '/api/t/exercises', 'trainer', (req, res) => {
@@ -646,6 +702,24 @@ const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
     const urlPath = u.pathname;
+
+    const vid = /^\/media\/video\/([A-Za-z0-9_-]+\.(mp4|mov|webm))$/.exec(urlPath);
+    if (vid && req.method === 'GET') {
+      const full = path.join(VIDEO_DIR, vid[1]);
+      let st; try { st = fs.statSync(full); } catch { res.writeHead(404); return res.end('Not found'); }
+      const type = VIDEO_MIME[vid[2]];
+      const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' };
+      const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (rg) {
+        let start = rg[1] === '' ? Math.max(0, st.size - Number(rg[2])) : Number(rg[1]);
+        let end = rg[1] === '' || rg[2] === '' ? st.size - 1 : Math.min(Number(rg[2]), st.size - 1);
+        if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+        res.writeHead(206, { ...base, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+        return fs.createReadStream(full, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { ...base, 'Content-Length': st.size });
+      return fs.createReadStream(full).pipe(res);
+    }
 
     const media = /^\/media\/site\/([A-Za-z0-9_-]+)$/.exec(urlPath);
     if (media && req.method === 'GET') {
