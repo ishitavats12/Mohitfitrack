@@ -93,7 +93,12 @@ function starString(rating) {
   return '★'.repeat(rating) + '☆'.repeat(5 - rating);
 }
 
+function siteImg(slot) { return ((PUB && PUB.siteImages) || []).find(i => i.slot === slot) || null; }
+function siteImgs(slot) { return ((PUB && PUB.siteImages) || []).filter(i => i.slot === slot); }
+function escAttr(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
 function renderPublic() {
+  const heroPhoto = siteImg('hero'), trainerPhoto = siteImg('trainer'), gallery = siteImgs('gallery');
   const plans = PUB.plans || [];
   const popularId = plans.length > 1 ? plans[1].id : (plans[0] ? plans[0].id : null);
   el.innerHTML = `
@@ -110,8 +115,9 @@ function renderPublic() {
           <button class="btn btn-outline" data-act="scrollBmi">Check my BMI</button>
         </div>
       </div>
-      <div class="hero-visual">
-        ${macroRingSvg()}
+      <div class="hero-visual${heroPhoto ? ' has-photo' : ''}">
+        ${heroPhoto ? `<img class="hero-photo" src="/media/site/${heroPhoto.id}" alt="${escAttr(heroPhoto.caption || 'Training with Mohit')}">` : ''}
+        <div class="${heroPhoto ? 'ring-overlay' : ''}">${macroRingSvg()}</div>
         <span class="cap">Sample output — your targets are calculated from your own height, weight, activity level and goal.</span>
       </div>
     </div>
@@ -127,6 +133,12 @@ function renderPublic() {
       ${goalCard('beginner', 'Beginner Fitness', 'A structured starting point if you\'re new to training.')}
     </div>
   </div>
+  ${gallery.length ? `<div class="section container" id="gallery">
+    <h2>Inside the training</h2>
+    <div class="gallery-grid">
+      ${gallery.map(g => `<figure class="gallery-item"><img loading="lazy" src="/media/site/${g.id}" alt="${escAttr(g.caption || 'Training photo')}">${g.caption ? `<figcaption>${escAttr(g.caption)}</figcaption>` : ''}</figure>`).join('')}
+    </div>
+  </div>` : ''}
   <div class="section container how-it-works">
     <h2>How MohitFitRack works</h2>
     <p class="sub">Your plan isn't a PDF you get once — it keeps evolving with you.</p>
@@ -177,7 +189,7 @@ function renderPublic() {
   <div class="section container">
     <h2>About your trainer</h2>
     <div class="about">
-      <div class="avatar">M</div>
+      ${trainerPhoto ? `<img class="avatar-photo" src="/media/site/${trainerPhoto.id}" alt="Mohit">` : '<div class="avatar">M</div>'}
       <div>
         <h3 style="font-size:19px;margin-bottom:2px">Mohit</h3>
         <p>Mohit coaches everyday clients — not just athletes — through fat loss, muscle gain and general fitness, with a focus on plans people can actually stick to in day-to-day Indian life. Diet plans are built around familiar regional food rather than asking clients to switch to foods they don't eat, and progress is tracked and adjusted through regular check-ins rather than handed over once and forgotten.</p>
@@ -400,13 +412,25 @@ function renderClient() {
 
 function dayIndexToday() { return (new Date().getDay() + 6) % 7; } // Monday=0
 
+function exPhoto(src, cls) {
+  return src ? `<img class="${cls || 'ex-photo'}" loading="lazy" src="${escAttr(src)}" alt="">` : '';
+}
+
 function renderTodayWorkout(workout) {
   if (!workout || !workout.length) return `<p style="color:var(--mist)">No workout plan assigned yet.</p>`;
   const day = workout[dayIndexToday() % workout.length];
+  if (!day.items.length) return `<div class="card"><b>${day.label}</b><p style="color:var(--mist)">Rest day — recover well.</p></div>`;
   return `<div class="card"><b>${day.label}</b>
-    <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
-    ${day.items.map(i => `<tr><td>${i.image_url ? `<img src="${i.image_url}" style="width:32px;height:32px;object-fit:cover;border-radius:6px">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds}s</td></tr>`).join('')}
-    </table></div>`;
+    <div class="ex-list">
+    ${day.items.map((i, n) => `<div class="ex-row">
+      ${exPhoto(i.image_url)}
+      <div class="ex-body">
+        <div class="ex-title"><span class="ex-n">${n + 1}</span> ${i.exercise_name}</div>
+        <div class="ex-meta">${i.sets} × ${i.reps} · Rest ${i.rest_seconds || 0}s${i.target ? ' · ' + i.target : ''}</div>
+        ${i.instructions ? `<p class="ex-how">${i.instructions}</p>` : ''}
+        ${i.form_control ? `<p class="ex-form"><b>Form:</b> ${i.form_control}</p>` : ''}
+      </div></div>`).join('')}
+    </div></div>`;
 }
 function mealMacros(m) {
   if (m.calories == null) return '<span style="color:var(--mist)">—</span>';
@@ -416,9 +440,16 @@ function renderTodayDiet(diet) {
   if (!diet || !diet.length) return `<p style="color:var(--mist)">No diet plan assigned yet.</p>`;
   const day = diet[dayIndexToday() % diet.length];
   return `<div class="card"><b>${day.label}</b><p style="color:var(--mist);font-size:13px">${day.guideline || ''}</p>
-    <table><tr><th>Meal</th><th>Items</th><th>Macros</th></tr>
-    ${day.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('')}
-    </table></div>`;
+    <div class="ex-list">
+    ${day.meals.map(m => `<div class="ex-row">
+      ${exPhoto(m.image_url, 'ex-photo meal-photo')}
+      <div class="ex-body">
+        <div class="ex-title">${m.meal_name}</div>
+        <p class="ex-how">${m.items_text}</p>
+        <div class="ex-meta">${mealMacros(m)}</div>
+        ${m.note ? `<p class="ex-form">${m.note}</p>` : ''}
+      </div></div>`).join('')}
+    </div></div>`;
 }
 function renderBmiHistory(hist) {
   if (!hist || !hist.length) return `<p style="color:var(--mist)">No BMI records yet.</p>`;
@@ -478,6 +509,10 @@ function renderTrainer() {
         </div>`).join('') || '<p style="color:var(--mist)">No workout plans yet.</p>'}
     </div>
     <div style="margin-top:14px"><button class="btn btn-ghost" data-act="openExerciseLibrary">Exercise Library — upload photos</button></div>
+
+    <h2 style="margin-top:28px">Homepage Photos</h2>
+    <div class="card"><p style="color:var(--mist);font-size:13.5px;margin-top:0">Add your own photos to the public front page: a main photo at the top, your portrait in the About section, and a gallery of up to 8 training photos.</p>
+      <button class="btn btn-ghost" data-act="openSitePhotos">Manage homepage photos</button></div>
 
     <h2 style="margin-top:28px">Diet Plans</h2>
     <div class="grid">
@@ -571,6 +606,10 @@ function viewClientModal(id) {
       ${detailRow('Daily targets', c.calorie_target ? `${c.calorie_target} kcal · ${c.protein_target}g P · ${c.carbs_target}g C · ${c.fat_target}g F` : '')}
       ${detailRow('Injuries / medical conditions', c.notes)}
       ${detailRow('Food allergies', c.allergies)}
+      ${c.workout_plan_id || c.diet_plan_id ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        ${c.workout_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-kind="workout" data-id="${c.workout_plan_id}">View / edit workout plan</button>` : ''}
+        ${c.diet_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-kind="diet" data-id="${c.diet_plan_id}">View / edit diet plan</button>` : ''}
+      </div>` : ''}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
     </div>
   </div>`;
@@ -585,12 +624,12 @@ async function viewPlanModal(kind, id) {
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:620px;width:94%;max-height:85vh;overflow:auto">
       <h3>${r.plan.name}</h3>
-      ${kind === 'workout' && r.plan.is_template ? `
+      ${r.plan.is_template ? `
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <select id="dupClient" style="width:auto;margin:0"><option value="">Duplicate for client…</option>
           ${(STATE.clients || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
         </select>
-        <button class="btn btn-ghost" data-act="duplicatePlan" data-id="${r.plan.id}">Duplicate &amp; Assign</button>
+        <button class="btn btn-ghost" data-act="duplicatePlan" data-kind="${kind}" data-id="${r.plan.id}">Duplicate &amp; Assign</button>
       </div>` : ''}
       ${r.days.map(d => kind === 'workout' ? `
         <div style="margin-top:16px">
@@ -599,14 +638,17 @@ async function viewPlanModal(kind, id) {
             <button class="btn btn-ghost" data-act="editWorkoutDay" data-plan="${r.plan.id}" data-day="${d.id}" data-label="${d.label.replace(/"/g, '&quot;')}">Edit</button>
           </div>
           <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
-          ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${i.image_url}" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
+          ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${escAttr(i.image_url)}" class="ex-thumb" alt="">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
           </table>
         </div>` : `
         <div style="margin-top:16px">
-          <b>${d.label}</b>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <b>${d.label}</b>
+            <button class="btn btn-ghost" data-act="editDietDay" data-plan="${r.plan.id}" data-day="${d.id}">Edit</button>
+          </div>
           ${d.guideline ? `<p style="color:var(--mist);font-size:13px">${d.guideline}</p>` : ''}
-          <table><tr><th>Meal</th><th>Items</th><th>Macros</th></tr>
-          ${d.meals.map(m => `<tr><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--mist)">No meals added.</td></tr>'}
+          <table><tr><th></th><th>Meal</th><th>Items</th><th>Macros</th></tr>
+          ${d.meals.map(m => `<tr><td>${m.image_url ? `<img src="${escAttr(m.image_url)}" class="ex-thumb" alt="">` : ''}</td><td>${m.meal_name}</td><td>${m.items_text}</td><td style="font-size:12px">${mealMacros(m)}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--mist)">No meals added.</td></tr>'}
           </table>
         </div>`).join('') || '<p style="color:var(--mist);margin-top:12px">This plan has no days set up yet.</p>'}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
@@ -652,6 +694,12 @@ function renderEditWorkoutDay() {
           </div>
           <label>How to perform</label><textarea data-wd="instructions" data-i="${i}" rows="2">${it.instructions || ''}</textarea>
           <label>Form / control</label><textarea data-wd="form_control" data-i="${i}" rows="2">${it.form_control || ''}</textarea>
+          <div class="photo-edit">
+            ${it.image_url ? `<img class="ex-thumb-lg" src="${escAttr(it.image_url)}" alt="">` : '<div class="ex-thumb-lg ph">No photo</div>'}
+            <label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px">${it.image_url ? 'Replace photo' : 'Add photo'}
+              <input type="file" accept="image/*" data-act="wdPhoto" data-i="${i}" style="display:none"></label>
+            ${it.image_url ? `<button class="btn btn-ghost" style="font-size:13px;padding:8px 12px" data-act="wdPhotoRemove" data-i="${i}">Remove photo</button>` : ''}
+          </div>
           <div style="margin-top:6px;display:flex;gap:6px">
             <button class="btn btn-ghost" data-act="wdMoveUp" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑ Move up</button>
             <button class="btn btn-ghost" data-act="wdMoveDown" data-i="${i}" ${i === WD_STATE.length - 1 ? 'disabled' : ''}>↓ Move down</button>
@@ -671,7 +719,8 @@ function renderEditWorkoutDay() {
 // Resized client-side to a small JPEG (max 480px, quality ~0.72) before
 // sending as a data: URL, so each photo stays well under the server's
 // 400KB cap and the SQLite row stays small.
-function resizeImageForUpload(file) {
+function resizeImageForUpload(file, maxDim, quality) {
+  maxDim = maxDim || 480; quality = quality || 0.72;
   return new Promise((resolve, reject) => {
     const img = new Image();
     const reader = new FileReader();
@@ -679,13 +728,12 @@ function resizeImageForUpload(file) {
     reader.onload = () => {
       img.onerror = () => reject(new Error('image_decode_failed'));
       img.onload = () => {
-        const maxDim = 480;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
         const canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
+        resolve(canvas.toDataURL('image/jpeg', quality));
       };
       img.src = reader.result;
     };
@@ -712,6 +760,92 @@ async function exerciseLibraryModal() {
               <input type="file" accept="image/*" data-act="uploadExercisePhoto" data-ex="${ex.id}" style="display:none">
             </label>
           </div>`).join('')}
+      </div>
+      <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
+    </div>
+  </div>`;
+}
+
+// ---------- Edit a diet day's meals (with photos) ----------
+let DD_STATE = [], DD_PLAN_ID = null, DD_DAY_ID = null, DD_LABEL = '', DD_GUIDE = '';
+
+function blankMeal() {
+  return { meal_name: '', items_text: '', note: '', calories: '', protein_g: '', carbs_g: '', fat_g: '', image_url: null };
+}
+function ddCapture() {
+  document.querySelectorAll('[data-dd]').forEach(elm => {
+    const i = Number(elm.dataset.i), f = elm.dataset.dd;
+    if (f === 'guideline') DD_GUIDE = elm.value;
+    else if (DD_STATE[i]) DD_STATE[i][f] = elm.value;
+  });
+}
+function renderEditDietDay() {
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
+    <div class="card" style="max-width:680px;width:96%;max-height:88vh;overflow:auto">
+      <h3>Edit — ${DD_LABEL}</h3>
+      <label>Day guideline (shown to the client)</label>
+      <textarea data-dd="guideline" rows="2">${DD_GUIDE || ''}</textarea>
+      ${DD_STATE.map((m, i) => `
+        <div class="card" style="margin-top:10px;padding:12px">
+          <label>Meal name</label><input data-dd="meal_name" data-i="${i}" value="${escAttr(m.meal_name)}" placeholder="e.g. Breakfast">
+          <label>What to eat</label><textarea data-dd="items_text" data-i="${i}" rows="2">${m.items_text || ''}</textarea>
+          <label>Note (optional)</label><input data-dd="note" data-i="${i}" value="${escAttr(m.note)}">
+          <div class="row">
+            <div><label>kcal</label><input type="number" data-dd="calories" data-i="${i}" value="${m.calories == null ? '' : m.calories}"></div>
+            <div><label>Protein g</label><input type="number" data-dd="protein_g" data-i="${i}" value="${m.protein_g == null ? '' : m.protein_g}"></div>
+            <div><label>Carbs g</label><input type="number" data-dd="carbs_g" data-i="${i}" value="${m.carbs_g == null ? '' : m.carbs_g}"></div>
+            <div><label>Fat g</label><input type="number" data-dd="fat_g" data-i="${i}" value="${m.fat_g == null ? '' : m.fat_g}"></div>
+          </div>
+          <div class="photo-edit">
+            ${m.image_url ? `<img class="ex-thumb-lg" src="${escAttr(m.image_url)}" alt="">` : '<div class="ex-thumb-lg ph">No photo</div>'}
+            <label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px">${m.image_url ? 'Replace photo' : 'Add meal photo'}
+              <input type="file" accept="image/*" data-act="ddPhoto" data-i="${i}" style="display:none"></label>
+            ${m.image_url ? `<button class="btn btn-ghost" style="font-size:13px;padding:8px 12px" data-act="ddPhotoRemove" data-i="${i}">Remove photo</button>` : ''}
+          </div>
+          <div style="margin-top:6px;display:flex;gap:6px">
+            <button class="btn btn-ghost" data-act="ddMoveUp" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑ Move up</button>
+            <button class="btn btn-ghost" data-act="ddMoveDown" data-i="${i}" ${i === DD_STATE.length - 1 ? 'disabled' : ''}>↓ Move down</button>
+            <button class="btn btn-ghost" data-act="ddRemove" data-i="${i}">Remove</button>
+          </div>
+        </div>`).join('') || '<p style="color:var(--mist);margin-top:10px">No meals yet — add one below.</p>'}
+      <div style="margin-top:12px"><button class="btn btn-ghost" data-act="ddAdd">+ Add Meal</button></div>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <button class="btn btn-primary" data-act="ddSave">Save Changes</button>
+        <button class="btn btn-ghost" data-act="ddCancel">Cancel</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ---------- Homepage photos ----------
+async function sitePhotosModal() {
+  PUB = await api('/api/public');
+  const hero = siteImg('hero'), trainer = siteImg('trainer'), gallery = siteImgs('gallery');
+  const slot = (title, hint, img, slotName) => `
+    <div class="card" style="margin-top:10px;padding:12px">
+      <b>${title}</b><p style="color:var(--mist);font-size:12.5px;margin:2px 0 8px">${hint}</p>
+      ${img ? `<img src="/media/site/${img.id}" class="site-prev" alt="">` : '<div class="site-prev ph">No photo yet</div>'}
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px">${img ? 'Replace' : 'Upload'}
+          <input type="file" accept="image/*" data-act="sitePhotoUpload" data-slot="${slotName}" style="display:none"></label>
+        ${img ? `<button class="btn btn-ghost" style="font-size:13px;padding:8px 12px" data-act="sitePhotoDelete" data-id="${img.id}">Remove</button>` : ''}
+      </div>
+    </div>`;
+  document.getElementById('modalRoot').innerHTML = `
+  <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
+    <div class="card" style="max-width:640px;width:94%;max-height:88vh;overflow:auto">
+      <h3>Homepage Photos</h3>
+      ${slot('Main photo (top of the page)', 'A strong photo of you training or coaching. Wide or portrait both work.', hero, 'hero')}
+      ${slot('Your portrait (About section)', 'A clear photo of you.', trainer, 'trainer')}
+      <div class="card" style="margin-top:10px;padding:12px">
+        <b>Gallery (${gallery.length}/8)</b>
+        <p style="color:var(--mist);font-size:12.5px;margin:2px 0 8px">Training, gym or client-session photos. Only upload photos you have the right to show.</p>
+        <div class="gallery-edit">
+          ${gallery.map(g => `<div><img src="/media/site/${g.id}" class="site-prev" alt=""><button class="btn btn-ghost" style="font-size:12px;padding:6px 10px;margin-top:4px" data-act="sitePhotoDelete" data-id="${g.id}">Remove</button></div>`).join('')}
+        </div>
+        ${gallery.length < 8 ? `<label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px;margin-top:8px;display:inline-block">+ Add gallery photo
+          <input type="file" accept="image/*" data-act="sitePhotoUpload" data-slot="gallery" style="display:none"></label>` : ''}
       </div>
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
     </div>
@@ -834,10 +968,36 @@ document.addEventListener('click', async (e) => {
       await api(`/api/t/reviews/${t.dataset.id}/moderate`, { method: 'POST', body: { status: t.dataset.status } });
       STATE = await api('/api/state'); render();
     }
+    else if (act === 'wdPhotoRemove') { wdCapture(); WD_STATE[Number(t.dataset.i)].image_url = null; renderEditWorkoutDay(); }
+    else if (act === 'openSitePhotos') await sitePhotosModal();
+    else if (act === 'sitePhotoDelete') {
+      await api(`/api/t/site-images/${t.dataset.id}/delete`, { method: 'POST' });
+      await sitePhotosModal();
+    }
+    else if (act === 'editDietDay') {
+      const r = await api(`/api/t/plans/diet/${t.dataset.plan}`);
+      const day = r.days.find(d => d.id === t.dataset.day);
+      DD_PLAN_ID = t.dataset.plan; DD_DAY_ID = t.dataset.day; DD_LABEL = day ? day.label : ''; DD_GUIDE = day ? (day.guideline || '') : '';
+      DD_STATE = day ? day.meals.map(m => ({ ...m })) : [];
+      renderEditDietDay();
+    }
+    else if (act === 'ddMoveUp') { ddCapture(); const i = Number(t.dataset.i); [DD_STATE[i - 1], DD_STATE[i]] = [DD_STATE[i], DD_STATE[i - 1]]; renderEditDietDay(); }
+    else if (act === 'ddMoveDown') { ddCapture(); const i = Number(t.dataset.i); [DD_STATE[i + 1], DD_STATE[i]] = [DD_STATE[i], DD_STATE[i + 1]]; renderEditDietDay(); }
+    else if (act === 'ddRemove') { ddCapture(); DD_STATE.splice(Number(t.dataset.i), 1); renderEditDietDay(); }
+    else if (act === 'ddAdd') { ddCapture(); DD_STATE.push(blankMeal()); renderEditDietDay(); }
+    else if (act === 'ddPhotoRemove') { ddCapture(); DD_STATE[Number(t.dataset.i)].image_url = null; renderEditDietDay(); }
+    else if (act === 'ddCancel') await viewPlanModal(VP_KIND, VP_ID);
+    else if (act === 'ddSave') {
+      ddCapture();
+      if (DD_STATE.some(m => !String(m.meal_name || '').trim() || !String(m.items_text || '').trim())) return toast('Every meal needs a name and what to eat — remove blank rows.');
+      await api(`/api/t/plans/diet/${DD_PLAN_ID}/days/${DD_DAY_ID}/meals`, { method: 'POST', body: { meals: DD_STATE, guideline: DD_GUIDE } });
+      toast('Saved.');
+      await viewPlanModal(VP_KIND, VP_ID);
+    }
     else if (act === 'duplicatePlan') {
       const sel = document.getElementById('dupClient');
       const clientId = sel ? sel.value : '';
-      const r = await api(`/api/t/plans/workout/${t.dataset.id}/duplicate`, { method: 'POST', body: clientId ? { client_id: clientId } : {} });
+      const r = await api(`/api/t/plans/${t.dataset.kind || 'workout'}/${t.dataset.id}/duplicate`, { method: 'POST', body: clientId ? { client_id: clientId } : {} });
       toast(clientId ? 'Duplicated and assigned to the client.' : 'Duplicated.');
       if (clientId) { STATE = await api('/api/state'); render(); }
     }
@@ -854,6 +1014,24 @@ document.addEventListener('change', async (e) => {
     if (t.dataset.act === 'assign' && t.value) {
       await api(`/api/t/clients/${t.dataset.client}/assign`, { method: 'POST', body: { [t.dataset.kind]: t.value } });
       toast('Assigned.');
+    }
+    if (t.dataset.act === 'wdPhoto' && t.files && t.files[0]) {
+      wdCapture(); toast('Adding photo…');
+      WD_STATE[Number(t.dataset.i)].image_url = await resizeImageForUpload(t.files[0], 640, 0.75);
+      renderEditWorkoutDay();
+    }
+    if (t.dataset.act === 'ddPhoto' && t.files && t.files[0]) {
+      ddCapture(); toast('Adding photo…');
+      DD_STATE[Number(t.dataset.i)].image_url = await resizeImageForUpload(t.files[0], 640, 0.7);
+      renderEditDietDay();
+    }
+    if (t.dataset.act === 'sitePhotoUpload' && t.files && t.files[0]) {
+      toast('Uploading photo…');
+      const slot = t.dataset.slot;
+      const dataUrl = await resizeImageForUpload(t.files[0], slot === 'trainer' ? 700 : 1280, 0.78);
+      await api('/api/t/site-images', { method: 'POST', body: { slot, image: dataUrl } });
+      toast('Photo added.');
+      await sitePhotosModal();
     }
     if (t.dataset.act === 'uploadExercisePhoto' && t.files && t.files[0]) {
       toast('Uploading photo…');
