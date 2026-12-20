@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS coaching_sessions(
   client_note TEXT, trainer_note TEXT,
   created_at INTEGER NOT NULL, updated_at INTEGER
 );
+-- Homepage photos uploaded by the trainer (slot: hero | trainer | gallery).
+-- Stored as data: URLs and served at /media/site/:id, so /api/public stays small.
+CREATE TABLE IF NOT EXISTS site_images(
+  id TEXT PRIMARY KEY, slot TEXT NOT NULL, image_url TEXT NOT NULL,
+  caption TEXT, sort INTEGER DEFAULT 0, created_at INTEGER NOT NULL
+);
 -- Genuine client reviews only — written by a real logged-in client about
 -- their own experience, held as PENDING until the trainer moderates it.
 -- Nothing here is ever seeded or fabricated.
@@ -125,6 +131,9 @@ function ensureColumn(table, column, type) {
 }
 ensureColumn('subscription_requests', 'allergies', 'TEXT');
 ensureColumn('clients', 'allergies', 'TEXT');
+ensureColumn('meals', 'image_url', 'TEXT');
+ensureColumn('diet_plans', 'source_template_id', 'TEXT');
+ensureColumn('diet_plans', 'client_id', 'TEXT');
 ensureColumn('workout_items', 'image_url', 'TEXT');
 ensureColumn('clients', 'weight_kg', 'REAL');
 ensureColumn('clients', 'target_weight_kg', 'REAL');
