@@ -4,6 +4,12 @@ const { LEVELS, DAY_LABELS } = require('./workouts');
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+// Photos taken from the trainer's own level PDFs, saved as Public/ex/<level>-d<day>-<n>.jpg
+// in the same order as the exercises (day 1..6, exercise 1..n).
+function exercisePhotoPath(levelName, dayIdx, itemIdx) {
+  return `/ex/${levelName.toLowerCase()}-d${dayIdx + 1}-${itemIdx + 1}.jpg`;
+}
+
 // Writes the 6 real training days + Sunday rest day for one level onto an
 // existing (already-inserted) workout_plans row, from workouts.js's
 // extracted PDF content. Used both for first-time seeding and for
@@ -14,9 +20,9 @@ function writeWorkoutDays(planId, levelName) {
     const did = nid();
     run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', did, planId, i, `${WEEKDAYS[i]} — ${DAY_LABELS[i]}`);
     exercises.forEach((exItem, j) => {
-      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control)
-           VALUES(?,?,?,?,?,?,?,?,?,?)`,
-        nid(), did, j, exItem.name, exItem.target, level.sets, level.reps, level.rest_seconds, exItem.how, exItem.form);
+      run(`INSERT INTO workout_items(id,day_id,sort,exercise_name,target,sets,reps,rest_seconds,instructions,form_control,image_url)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        nid(), did, j, exItem.name, exItem.target, level.sets, level.reps, level.rest_seconds, exItem.how, exItem.form, exercisePhotoPath(levelName, i, j));
     });
   });
   run('INSERT INTO workout_days(id,plan_id,day_index,label) VALUES(?,?,?,?)', nid(), planId, 6, 'Sunday — Rest Day');
@@ -38,8 +44,9 @@ function seedExerciseLibrary() {
         const key = exItem.name.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        run(`INSERT INTO exercises(id,name,target,instructions,form_tips,created_at) VALUES(?,?,?,?,?,?)`,
-          nid(), exItem.name, exItem.target, exItem.how, exItem.form, now());
+        run(`INSERT INTO exercises(id,name,target,instructions,form_tips,image_url,created_at) VALUES(?,?,?,?,?,?,?)`,
+          nid(), exItem.name, exItem.target, exItem.how, exItem.form,
+          exercisePhotoPath(levelName, LEVELS[levelName].days.indexOf(dayExercises), dayExercises.indexOf(exItem)), now());
       }
     }
   }
@@ -71,6 +78,39 @@ function migrateRealWorkoutContent() {
   }
   kvSet('real_workout_content_migrated_v2', true);
   console.log('[seed] replaced placeholder workout content with real PDF content');
+}
+
+// One-time: attach the PDF photos to workout items that have no photo yet.
+// Never overwrites a photo the trainer uploaded himself. Client copies are
+// matched through their master template (same day + same position + same name).
+function migrateExercisePhotos() {
+  if (kvGet('exercise_photos_attached_v1', false)) return;
+  let n = 0;
+  for (const levelName of Object.keys(LEVELS)) {
+    const tpl = q1('SELECT * FROM workout_plans WHERE is_template=1 AND name=?', levelName);
+    if (!tpl) continue;
+    const plans = [tpl, ...q('SELECT * FROM workout_plans WHERE source_template_id=?', tpl.id)];
+    for (const p of plans) {
+      for (const d of q('SELECT * FROM workout_days WHERE plan_id=?', p.id)) {
+        if (d.day_index > 5) continue;
+        const srcDay = LEVELS[levelName].days[d.day_index] || [];
+        for (const it of q('SELECT * FROM workout_items WHERE day_id=?', d.id)) {
+          const src = srcDay[it.sort];
+          if (!src || src.name !== it.exercise_name || it.image_url) continue;
+          run('UPDATE workout_items SET image_url=? WHERE id=?', exercisePhotoPath(levelName, d.day_index, it.sort), it.id);
+          n++;
+        }
+      }
+    }
+  }
+  // library: fill photos for exercises that still have none
+  for (const levelName of Object.keys(LEVELS)) {
+    LEVELS[levelName].days.forEach((exs, di) => exs.forEach((e, ei) => {
+      run('UPDATE exercises SET image_url=? WHERE name=? AND (image_url IS NULL OR image_url=\'\')', exercisePhotoPath(levelName, di, ei), e.name);
+    }));
+  }
+  kvSet('exercise_photos_attached_v1', true);
+  console.log(`[seed] attached ${n} exercise photos from the PDFs`);
 }
 
 function seedIfEmpty() {
@@ -151,4 +191,4 @@ function migrateWorkoutDayLabels() {
   console.log('[seed] migrated workout day labels to weekday + focus');
 }
 
-module.exports = { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary };
+module.exports = { seedIfEmpty, migrateWorkoutDayLabels, migrateRealWorkoutContent, seedExerciseLibrary, migrateExercisePhotos };
