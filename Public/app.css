@@ -143,3 +143,8 @@ img{max-width:100%}
   .ex-photo{flex-basis:110px;width:110px}
   .meal-photo{flex-basis:96px;width:96px}
 }
+
+/* ---------- back button & video ---------- */
+.modal-back{display:inline-block;margin:0 0 10px;padding:8px 14px;font-size:14px;position:sticky;top:0;z-index:2}
+.ex-video{width:100%;max-width:420px;border-radius:10px;margin-top:8px;background:#000;display:block}
+.ex-video-sm{width:160px;height:90px;border-radius:8px;background:#000;object-fit:cover}
