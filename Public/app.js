@@ -93,6 +93,39 @@ function starString(rating) {
   return '★'.repeat(rating) + '☆'.repeat(5 - rating);
 }
 
+function backBtn(act, label) {
+  return `<button class="btn btn-ghost modal-back" data-act="${act}">← ${label || 'Back'}</button>`;
+}
+const VIDEO_MAX_MB = 40;
+async function uploadVideoFile(file) {
+  if (!file) throw new Error('No file chosen.');
+  if (file.size > VIDEO_MAX_MB * 1024 * 1024) throw new Error(`Video is over ${VIDEO_MAX_MB} MB — trim it to a short clip (under about 30 seconds) and try again.`);
+  const r = await fetch('/api/t/videos', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': file.type || 'video/mp4', 'X-Requested-With': 'mft' }, body: file });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = { bad_video_type: 'Use an MP4, MOV or WebM video.', video_too_large: `Video is over ${VIDEO_MAX_MB} MB — trim it and try again.`, not_a_video: 'That file is not a valid video.' }[j.error];
+    throw new Error(msg || 'Video upload failed.');
+  }
+  return j.url;
+}
+function videoTag(src, poster, cls) {
+  return src ? `<video class="${cls || 'ex-video'}" controls playsinline preload="metadata" ${poster ? `poster="${escAttr(poster)}"` : ''} src="${escAttr(src)}"></video>` : '';
+}
+
+// Phone/iPad Back button & swipe-back: a modal counts as a "page", so Back
+// closes it instead of leaving the whole app.
+let MODAL_PUSHED = false;
+function modalIsOpen() { const m = document.getElementById('modalRoot'); return !!(m && m.children.length); }
+new MutationObserver(() => {
+  const open = modalIsOpen();
+  if (open && !MODAL_PUSHED) { MODAL_PUSHED = true; history.pushState({ modal: 1 }, ''); }
+  else if (!open && MODAL_PUSHED) { MODAL_PUSHED = false; history.back(); }
+}).observe(document.body, { childList: true, subtree: true });
+window.addEventListener('popstate', () => {
+  if (MODAL_PUSHED) { MODAL_PUSHED = false; const m = document.getElementById('modalRoot'); if (m) m.innerHTML = ''; }
+});
+
 function siteImg(slot) { return ((PUB && PUB.siteImages) || []).find(i => i.slot === slot) || null; }
 function siteImgs(slot) { return ((PUB && PUB.siteImages) || []).filter(i => i.slot === slot); }
 function escAttr(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
@@ -429,6 +462,7 @@ function renderTodayWorkout(workout) {
         <div class="ex-meta">${i.sets} × ${i.reps} · Rest ${i.rest_seconds || 0}s${i.target ? ' · ' + i.target : ''}</div>
         ${i.instructions ? `<p class="ex-how">${i.instructions}</p>` : ''}
         ${i.form_control ? `<p class="ex-form"><b>Form:</b> ${i.form_control}</p>` : ''}
+        ${videoTag(i.video_url, i.image_url)}
       </div></div>`).join('')}
     </div></div>`;
 }
@@ -558,6 +592,7 @@ function viewRequestModal(id) {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:480px;width:94%;max-height:85vh;overflow:auto">
+      ${backBtn('closeAllModals', 'Back')}
       <h3>${r.name}</h3>
       ${detailRow('Mobile', r.mobile)}
       ${detailRow('Email', r.email)}
@@ -587,6 +622,7 @@ function viewClientModal(id) {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:480px;width:94%;max-height:85vh;overflow:auto">
+      ${backBtn('closeAllModals', 'Back')}
       <h3>${c.name}</h3>
       ${detailRow('Mobile', c.mobile)}
       ${detailRow('Membership', c.membership_status)}
@@ -607,15 +643,15 @@ function viewClientModal(id) {
       ${detailRow('Injuries / medical conditions', c.notes)}
       ${detailRow('Food allergies', c.allergies)}
       ${c.workout_plan_id || c.diet_plan_id ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-        ${c.workout_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-kind="workout" data-id="${c.workout_plan_id}">View / edit workout plan</button>` : ''}
-        ${c.diet_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-kind="diet" data-id="${c.diet_plan_id}">View / edit diet plan</button>` : ''}
+        ${c.workout_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-from="${c.id}" data-kind="workout" data-id="${c.workout_plan_id}">View / edit workout plan</button>` : ''}
+        ${c.diet_plan_id ? `<button class="btn btn-ghost" data-act="viewPlan" data-from="${c.id}" data-kind="diet" data-id="${c.diet_plan_id}">View / edit diet plan</button>` : ''}
       </div>` : ''}
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
     </div>
   </div>`;
 }
 
-let VP_KIND = null, VP_ID = null;
+let VP_KIND = null, VP_ID = null, VP_FROM = null;
 
 async function viewPlanModal(kind, id) {
   VP_KIND = kind; VP_ID = id;
@@ -623,6 +659,7 @@ async function viewPlanModal(kind, id) {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:620px;width:94%;max-height:85vh;overflow:auto">
+      ${VP_FROM ? backBtn('planBack', 'Back to client') : backBtn('closeAllModals', 'Back')}
       <h3>${r.plan.name}</h3>
       ${r.plan.is_template ? `
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -638,7 +675,7 @@ async function viewPlanModal(kind, id) {
             <button class="btn btn-ghost" data-act="editWorkoutDay" data-plan="${r.plan.id}" data-day="${d.id}" data-label="${d.label.replace(/"/g, '&quot;')}">Edit</button>
           </div>
           <table><tr><th></th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th></tr>
-          ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${escAttr(i.image_url)}" class="ex-thumb" alt="">` : ''}</td><td>${i.exercise_name}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
+          ${d.items.map(i => `<tr><td>${i.image_url ? `<img src="${escAttr(i.image_url)}" class="ex-thumb" alt="">` : ''}</td><td>${i.exercise_name}${i.video_url ? ' <span title="Has video" style="color:var(--saffron)">▶</span>' : ''}</td><td>${i.sets}</td><td>${i.reps}</td><td>${i.rest_seconds || ''}s</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mist)">No exercises added.</td></tr>'}
           </table>
         </div>` : `
         <div style="margin-top:16px">
@@ -660,7 +697,7 @@ async function viewPlanModal(kind, id) {
 let WD_STATE = [], WD_PLAN_ID = null, WD_DAY_ID = null, WD_LABEL = '';
 
 function blankExercise() {
-  return { exercise_name: '', target: '', sets: 3, reps: '10', rest_seconds: 60, instructions: '', form_control: '', image_url: null };
+  return { exercise_name: '', target: '', sets: 3, reps: '10', rest_seconds: 60, instructions: '', form_control: '', image_url: null, video_url: null };
 }
 
 function editWorkoutDayModal(planId, dayId, label, items) {
@@ -680,6 +717,7 @@ function renderEditWorkoutDay() {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
     <div class="card" style="max-width:680px;width:96%;max-height:88vh;overflow:auto">
+      ${backBtn('wdCancel', 'Back to plan')}
       <h3>Edit — ${WD_LABEL}</h3>
       ${WD_STATE.map((it, i) => `
         <div class="card" style="margin-top:10px;padding:12px">
@@ -699,6 +737,12 @@ function renderEditWorkoutDay() {
             <label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px">${it.image_url ? 'Replace photo' : 'Add photo'}
               <input type="file" accept="image/*" data-act="wdPhoto" data-i="${i}" style="display:none"></label>
             ${it.image_url ? `<button class="btn btn-ghost" style="font-size:13px;padding:8px 12px" data-act="wdPhotoRemove" data-i="${i}">Remove photo</button>` : ''}
+          </div>
+          <div class="photo-edit">
+            ${it.video_url ? `<video class="ex-video-sm" controls playsinline preload="metadata" src="${escAttr(it.video_url)}"></video>` : '<div class="ex-thumb-lg ph">No video</div>'}
+            <label class="btn btn-ghost" style="cursor:pointer;font-size:13px;padding:8px 12px">${it.video_url ? 'Replace video' : 'Add video'}
+              <input type="file" accept="video/*" data-act="wdVideo" data-i="${i}" style="display:none"></label>
+            ${it.video_url ? `<button class="btn btn-ghost" style="font-size:13px;padding:8px 12px" data-act="wdVideoRemove" data-i="${i}">Remove video</button>` : ''}
           </div>
           <div style="margin-top:6px;display:flex;gap:6px">
             <button class="btn btn-ghost" data-act="wdMoveUp" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑ Move up</button>
@@ -747,8 +791,9 @@ async function exerciseLibraryModal() {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:720px;width:94%;max-height:85vh;overflow:auto">
+      ${backBtn('closeAllModals', 'Back')}
       <h3>Exercise Library</h3>
-      <p style="color:var(--mist);font-size:13px;margin-top:-6px">Upload a photo for any exercise — it appears everywhere that exercise is used across all plans.</p>
+      <p style="color:var(--mist);font-size:13px;margin-top:-6px">Add a photo or a short video (up to 40 MB) for any exercise — it appears everywhere that exercise is used across all plans.</p>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
         ${exercises.map(ex => `
           <div class="card" style="padding:12px">
@@ -759,6 +804,11 @@ async function exerciseLibraryModal() {
               ${ex.image_url ? 'Replace photo' : 'Upload photo'}
               <input type="file" accept="image/*" data-act="uploadExercisePhoto" data-ex="${ex.id}" style="display:none">
             </label>
+            <label class="btn btn-ghost" style="font-size:12px;padding:8px 12px;display:inline-block;cursor:pointer;margin-top:6px">
+              ${ex.video_url ? '▶ Replace video' : 'Add video'}
+              <input type="file" accept="video/*" data-act="uploadExerciseVideo" data-ex="${ex.id}" style="display:none">
+            </label>
+            ${ex.video_url ? `<button class="btn btn-ghost" style="font-size:12px;padding:8px 12px;margin-top:6px" data-act="removeExerciseVideo" data-ex="${ex.id}">Remove video</button>` : ''}
           </div>`).join('')}
       </div>
       <div style="margin-top:14px"><button class="btn btn-ghost" data-act="closeModal">Close</button></div>
@@ -783,6 +833,7 @@ function renderEditDietDay() {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40">
     <div class="card" style="max-width:680px;width:96%;max-height:88vh;overflow:auto">
+      ${backBtn('ddCancel', 'Back to plan')}
       <h3>Edit — ${DD_LABEL}</h3>
       <label>Day guideline (shown to the client)</label>
       <textarea data-dd="guideline" rows="2">${DD_GUIDE || ''}</textarea>
@@ -835,6 +886,7 @@ async function sitePhotosModal() {
   document.getElementById('modalRoot').innerHTML = `
   <div style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:40" data-act="closeModal">
     <div class="card" style="max-width:640px;width:94%;max-height:88vh;overflow:auto">
+      ${backBtn('closeAllModals', 'Back')}
       <h3>Homepage Photos</h3>
       ${slot('Main photo (top of the page)', 'A strong photo of you training or coaching. Wide or portrait both work.', hero, 'hero')}
       ${slot('Your portrait (About section)', 'A clear photo of you.', trainer, 'trainer')}
@@ -905,7 +957,9 @@ document.addEventListener('click', async (e) => {
       toast(r.tempPassword ? `Client activated. Temp password: ${r.tempPassword} (share via WhatsApp)` : 'Client activated.');
       STATE = await api('/api/state'); render();
     }
-    else if (act === 'viewPlan') await viewPlanModal(t.dataset.kind, t.dataset.id);
+    else if (act === 'viewPlan') { VP_FROM = t.dataset.from || null; await viewPlanModal(t.dataset.kind, t.dataset.id); }
+    else if (act === 'planBack') { const cid = VP_FROM; VP_FROM = null; viewClientModal(cid); }
+    else if (act === 'closeAllModals') document.getElementById('modalRoot').innerHTML = '';
     else if (act === 'viewRequest') viewRequestModal(t.dataset.req);
     else if (act === 'viewClient') viewClientModal(t.dataset.client);
     else if (act === 'openExerciseLibrary') await exerciseLibraryModal();
@@ -968,6 +1022,11 @@ document.addEventListener('click', async (e) => {
       await api(`/api/t/reviews/${t.dataset.id}/moderate`, { method: 'POST', body: { status: t.dataset.status } });
       STATE = await api('/api/state'); render();
     }
+    else if (act === 'wdVideoRemove') { wdCapture(); WD_STATE[Number(t.dataset.i)].video_url = null; renderEditWorkoutDay(); }
+    else if (act === 'removeExerciseVideo') {
+      await api(`/api/t/exercises/${t.dataset.ex}/video`, { method: 'POST', body: { video_url: null } });
+      toast('Video removed.'); await exerciseLibraryModal();
+    }
     else if (act === 'wdPhotoRemove') { wdCapture(); WD_STATE[Number(t.dataset.i)].image_url = null; renderEditWorkoutDay(); }
     else if (act === 'openSitePhotos') await sitePhotosModal();
     else if (act === 'sitePhotoDelete') {
@@ -1014,6 +1073,20 @@ document.addEventListener('change', async (e) => {
     if (t.dataset.act === 'assign' && t.value) {
       await api(`/api/t/clients/${t.dataset.client}/assign`, { method: 'POST', body: { [t.dataset.kind]: t.value } });
       toast('Assigned.');
+    }
+    if (t.dataset.act === 'wdVideo' && t.files && t.files[0]) {
+      wdCapture(); toast('Uploading video… this can take a minute.');
+      const url = await uploadVideoFile(t.files[0]);
+      WD_STATE[Number(t.dataset.i)].video_url = url;
+      toast('Video added — remember to Save Changes.');
+      renderEditWorkoutDay();
+    }
+    if (t.dataset.act === 'uploadExerciseVideo' && t.files && t.files[0]) {
+      toast('Uploading video… this can take a minute.');
+      const url = await uploadVideoFile(t.files[0]);
+      await api(`/api/t/exercises/${t.dataset.ex}/video`, { method: 'POST', body: { video_url: url } });
+      toast('Video added.');
+      await exerciseLibraryModal();
     }
     if (t.dataset.act === 'wdPhoto' && t.files && t.files[0]) {
       wdCapture(); toast('Adding photo…');
